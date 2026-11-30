@@ -6,6 +6,7 @@ from pyhanko.sign.validation import validate_pdf_signature
 from pyhanko_certvalidator import ValidationContext
 from asn1crypto import x509 as asn1_x509
 
+
 def verify(pdf_bytes, cert):
     reader = PdfFileReader(BytesIO(pdf_bytes))
     root = asn1_x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))
