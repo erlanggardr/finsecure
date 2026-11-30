@@ -11,6 +11,8 @@ dependencies = [
   "psycopg[binary] ~=3.3",
   "whitenoise ~=6.12",
   "pycryptodome ~=4.2",
+  "pyHanko ~=0.31",
+  "reportlab ~=4.4",
 ]
 
 [dependency-groups]

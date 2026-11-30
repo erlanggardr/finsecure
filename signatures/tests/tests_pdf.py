@@ -1,41 +1,31 @@
-from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
-from reportlab.pdfgen import canvas
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
-from reportlab.pdfgen import canvas
+from cryptography.hazmat.primitives import serialization
+from pyhanko.pdf_utils.reader import PdfFileReader
+from pyhanko.sign.validation import validate_pdf_signature
+from pyhanko_certvalidator import ValidationContext
+from asn1crypto import x509 as asn1_x509
 
-def make_pdf():
-    b = BytesIO()
-    c = canvas.Canvas(b)
-    c.drawString(100, 750, "TEST")
-    c.save()
-    return b.getvalue()
-
-def make_certificate():
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Raditya Zhafran")])
-    now = datetime.now(timezone.utc)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now)
-        .not_valid_after(now + timedelta(days=30))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .sign(key, hashes.SHA256())
-    )
-    return key, cert
+from signatures.pdf_signer import make_pdf, make_certificate, sign_pdf
 
 if __name__  == "__main__":
     pdf = make_pdf()
-    print(pdf)
+
     key, cert = make_certificate()
-    # print(key)
-    # print(cert)
+    res = sign_pdf(pdf, key, cert, SimpleNamespace(reason="Test"))
+    print("Hasil:", {k: v for k, v in res.items() if k != "bytes"})
+    open("signed.pdf", "wb").write(res["bytes"])
+
+    r = PdfFileReader(BytesIO(res["bytes"]))
+    sig = r.embedded_signatures[0]
+    root = asn1_x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))
+    vc = ValidationContext(trust_roots=[root])
+    st = validate_pdf_signature(sig, vc)
+    print("intact:", st.intact, "| valid:", st.valid, "| trusted:", st.trusted)
+
+    bad = bytearray(res["bytes"])
+    i = bad.find(b"TEST")
+    bad[i] = ord("X")
+    st2 = validate_pdf_signature(PdfFileReader(BytesIO(bytes(bad))).embedded_signatures[0], vc)
+    print("tampered -> intact:", st2.intact, "| valid:", st2.valid)
