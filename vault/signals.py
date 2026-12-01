@@ -36,6 +36,7 @@ def remove_blob_files(sender, instance, **kwargs):
 def create_initial_document_version(sender, instance, created, **kwargs):
     if not created or getattr(instance, "_skip_auto_version", False):
         return
+    filename, content_type = getattr(instance, "_version_meta", ("", ""))
     DocumentVersion.objects.get_or_create(
         stored_object=instance,
         defaults={
@@ -43,6 +44,8 @@ def create_initial_document_version(sender, instance, created, **kwargs):
             "owner_id": instance.owner_id,
             "category": instance.category,
             "ordinal": 1,
+            "filename": (filename or "")[:120],
+            "content_type": (content_type or "")[:128],
             "byte_length": instance.plain_size,
             "is_signed": False,
         },

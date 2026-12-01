@@ -258,9 +258,19 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         self.assertEqual(loaded.data, self.pdf2_bytes)
         self.assertEqual(loaded.filename, "tax_return.pdf")
 
-        # list_owned_versions returns clean metadata without secrets.
+        # list_owned_versions returns clean metadata without secrets and supports pdf_only filter.
         versions = list_owned_versions(self.alice)
         self.assertEqual(len(versions), StoredObject.objects.filter(owner=self.alice).count())
+
+        # pdf_only returns PDF uploads from Assignment 1 store_file and excludes PNG images.
+        pdf_versions = list_owned_versions(self.alice, pdf_only=True)
+        pdf_ids = {v.version_id for v in pdf_versions}
+        self.assertIn(str(self.alice_pdf1_ver.id), pdf_ids)
+        self.assertNotIn(str(self.alice_img_ver.id), pdf_ids)
+        self.assertEqual(
+            next(v for v in pdf_versions if v.version_id == str(self.alice_pdf1_ver.id)).filename,
+            "payslip.pdf",
+        )
 
     def test_backfill_migration_function_preserves_ciphertext_and_digest(self):
         from importlib import import_module
