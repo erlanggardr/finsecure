@@ -17,6 +17,8 @@ from pyhanko.sign.validation import validate_pdf_signature
 from asn1crypto import x509 as asn1_x509, keys as asn1_keys
 from pyhanko_certvalidator.registry import SimpleCertificateStore
 
+from key_management.errors import ExpiredError
+
 def make_pdf():
     b = BytesIO()
     c = canvas.Canvas(b)
@@ -24,17 +26,19 @@ def make_pdf():
     c.save()
     return b.getvalue()
 
-def make_certificate():
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Raditya Zhafran")])
+def make_certificate(handle, common_name):
+    # key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    common_name = common_name.encode("utf-8")[:64].decode("utf-8", errors="ignore")
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(timezone.utc)
+    key = serialization.load_der_private_key(handle.to_pkcs8_der(), password=None)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now)
+        .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=30))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.KeyUsage(
@@ -45,19 +49,24 @@ def make_certificate():
         critical=True)
         .sign(key, hashes.SHA256())
     )
-    return key, cert
+    return cert
 
-def make_in_memory_signer(private_key_handle, certificate):
+def make_in_memory_signer(handle, certificate):
+    handle.verify_certificate_binding(certificate)
+    now = datetime.now(timezone.utc)
+    if not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc:
+        raise ExpiredError("Signing certificate is outside its validity period")
     return signers.SimpleSigner(
         signing_cert = asn1_x509.Certificate.load(certificate.public_bytes(serialization.Encoding.DER)),
-        signing_key = asn1_keys.PrivateKeyInfo.load(
-            private_key_handle.private_bytes(
-                serialization.Encoding.DER,
-                serialization.PrivateFormat.PKCS8,
-                serialization.NoEncryption())),
+        signing_key = asn1_keys.PrivateKeyInfo.load(handle.to_pkcs8_der()),
         cert_registry=SimpleCertificateStore(),
     )
 
 def build_signed_pdf_result(signed, field_name, certificate):
-    return {"bytes": signed, "field_name": field_name,
-            "subject": certificate.subject.rfc4514_string(), "size": len(signed)}
+    return {
+        "bytes": signed, 
+        "field_name": field_name,
+        "subject": certificate.subject.rfc4514_string(), 
+        "size": len(signed),
+        "certificate_fingerprint":certificate.fingerprint(hashes.SHA256()).hex(),
+    }

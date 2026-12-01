@@ -7,6 +7,7 @@ from reportlab.pdfgen import canvas
 from certificates import make_certificate
 from pdf_signer import sign_pdf
 
+
 ORIGINAL = b"ORIGINAL"   # same length as FORGERY! so offsets stay valid
 FORGERY = b"FORGERY!"
 

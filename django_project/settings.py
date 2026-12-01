@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "accounts",
     "key_management",
     "pages",
+    "signatures"
 ]
 
 # https://docs.djangoproject.com/en/dev/ref/settings/#middleware

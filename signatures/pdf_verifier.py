@@ -22,4 +22,4 @@ def verify(pdf_bytes, cert):
             "modification_level": str(st.modification_level),
             "bottom_line": st.bottom_line,
         })
-    return {"signed": True, "bottom_line": all(r["bottom_line"] for r in results), "signatures": results}
+    return {"signed": bool(results), "bottom_line": bool(results) and all(r["bottom_line"] for r in results), "signatures": results}
