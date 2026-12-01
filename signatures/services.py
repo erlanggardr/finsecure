@@ -32,4 +32,5 @@ def sign_pdf_for_user(user, password, pdf_bytes, options):
             result = sign_pdf(pdf_bytes, handle, certificate, options)
             if not verify(result["bytes"], certificate)["bottom_line"]:
                 raise SignatureInvalidError("Signed PDF didn't pass")
+            result["signing_key_id"] = key_ref.key_id
             return result
