@@ -27,7 +27,10 @@ def make_pdf():
     return b.getvalue()
 
 def make_certificate(handle, common_name):
-    # key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    common_name = common_name.strip()
+    if not common_name:
+        raise ValueError("Common name is required")
+
     common_name = common_name.encode("utf-8")[:64].decode("utf-8", errors="ignore")
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(timezone.utc)
