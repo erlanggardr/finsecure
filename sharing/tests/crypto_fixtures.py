@@ -662,9 +662,16 @@ class TestCryptoBackend:
 
 
 def make_synthetic_pdf(label: str = "FinSecure Synthetic Payslip") -> bytes:
-    """Create a minimal syntactically valid synthetic PDF for tests."""
-    body = f"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n% {label}\n%%EOF\n"
-    return body.encode("ascii")
+    """Create a parseable PDF with uncompressed text for sharing and signing tests."""
+    from io import BytesIO
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    stream = BytesIO()
+    canvas = Canvas(stream, pageCompression=0)
+    canvas.drawString(100, 750, label)
+    canvas.save()
+    return stream.getvalue()
 
 
 def make_synthetic_signed_pdf(base_pdf: bytes, field_name: str = "Sig_Test_1") -> tuple[bytes, bytes]:

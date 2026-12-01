@@ -12,6 +12,9 @@ from reportlab.pdfgen import canvas
 from signatures.certificates import make_certificate
 from signatures.pdf_signer import sign_pdf
 
+# Database-backed tests run through Django’s test runner.
+collect_ignore = ["test_managed.py"]
+
 ORIGINAL = b"ORIGINAL"   # panjang sama dengan FORGERY! supaya offset tetap valid
 FORGERY = b"FORGERY!"
 

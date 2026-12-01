@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from sharing.errors import (
     ConflictError,
-    InvalidInputError,
     LockedError,
     NotFoundError,
     SignatureInvalidError,
@@ -24,8 +23,9 @@ from sharing.tests.base import SharingTestCase
 from sharing.tests.crypto_fixtures import (
     TestUnlockContext,
     make_synthetic_signed_pdf,
-    verify_synthetic_signed_pdf,
 )
+from signatures.services import sign_pdf_for_user
+from signatures.verification import VALID_RECOGNIZED, verify_managed_pdf
 from vault import storage as vault_storage
 from vault.models import DocumentVersion, SignedVersionMetadata, StoredObject
 from vault.versions import (
@@ -37,26 +37,22 @@ from vault.versions import (
 
 
 class DocumentVersionAndSigningTests(SharingTestCase):
-    def _sample_summary(self, field_name="Sig_Alice_1"):
-        return {
-            "certificate_fingerprint": hashlib.sha256(b"alice-signing-cert").hexdigest(),
-            "field_name": field_name,
-            "signed_at_claimed": datetime(2026, 12, 1, 12, 30, 0, tzinfo=timezone.utc),
-            "metadata": {"reason": "Borrower loan agreement"},
-        }
+    def _sign(self, pdf_bytes):
+        return sign_pdf_for_user(
+            self.alice, "AlicePassword!1", pdf_bytes, SimpleNamespace(reason="Loan"), create_missing=True
+        )
 
     def test_s13_save_signed_version_preserves_exact_bytes_and_original(self):
         orig_doc = read_owned_version(self.alice, self.alice_pdf1_ver.id, self.alice_ctx)
         self.assertEqual(orig_doc.data, self.pdf1_bytes)
 
-        signed_bytes, _ = make_synthetic_signed_pdf(orig_doc.data, field_name="Sig_Alice_1")
+        signed = self._sign(orig_doc.data)
+        signed_bytes = signed["bytes"]
         v2 = save_signed_version(
             self.alice,
             self.alice_pdf1_ver.id,
             signed_bytes,
-            self._sample_summary("Sig_Alice_1"),
             self.alice_ctx,
-            verify_callback=verify_synthetic_signed_pdf,
             idempotency_key="sign-req-001",
         )
 
@@ -66,13 +62,13 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         self.assertEqual(v2.logical_document_id, str(self.alice_pdf1_ver.logical_document_id))
         self.assertEqual(v2.byte_length, len(signed_bytes))
         self.assertIsNotNone(v2.signature_summary)
-        self.assertEqual(v2.signature_summary.field_name, "Sig_Alice_1")
+        self.assertEqual(v2.signature_summary.field_name, signed["field_name"])
 
         # Reading back returns byte-for-byte identical signed PDF.
         read_v2 = read_owned_version(self.alice, v2.version_id, self.alice_ctx)
         self.assertEqual(read_v2.data, signed_bytes)
         self.assertEqual(hashlib.sha256(read_v2.data).hexdigest(), hashlib.sha256(signed_bytes).hexdigest())
-        self.assertTrue(verify_synthetic_signed_pdf(read_v2.data)["bottom_line"])
+        self.assertEqual(verify_managed_pdf(read_v2.data)["status"], VALID_RECOGNIZED)
 
         # Original v1 remains byte-for-byte unchanged and uses a distinct DEK.
         read_v1 = read_owned_version(self.alice, self.alice_pdf1_ver.id, self.alice_ctx)
@@ -87,9 +83,7 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.alice,
                 self.alice_pdf1_ver.id,
                 signed_bytes,
-                self._sample_summary("Sig_Alice_1"),
                 self.alice_ctx,
-                verify_callback=verify_synthetic_signed_pdf,
                 idempotency_key="sign-req-001",
             )
 
@@ -118,14 +112,12 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         import_envelope(self.bob, env1.to_json(), self.bob_ctx, now=self.base_now)
 
         # Alice creates signed v2.
-        signed_bytes, _ = make_synthetic_signed_pdf(self.pdf1_bytes, field_name="Sig_Loan_2")
+        signed_bytes = self._sign(self.pdf1_bytes)["bytes"]
         v2 = save_signed_version(
             self.alice,
             self.alice_pdf1_ver.id,
             signed_bytes,
-            self._sample_summary("Sig_Loan_2"),
             self.alice_ctx,
-            verify_callback=verify_synthetic_signed_pdf,
         )
 
         # S14: Old grant1 still only contains v1 and returns unsigned v1 bytes.
@@ -155,14 +147,11 @@ class DocumentVersionAndSigningTests(SharingTestCase):
             self.bob, grant2.grant_id, grant2.items[0].shared_item_id, self.bob_ctx, now=self.base_now
         )
         self.assertEqual(shared_signed.data, signed_bytes)
-        report = verify_synthetic_signed_pdf(shared_signed.data)
-        self.assertTrue(report["integrity_ok"])
-        self.assertTrue(report["cryptographic_validity"])
-        self.assertTrue(report["bottom_line"])
+        self.assertEqual(verify_managed_pdf(shared_signed.data)["status"], VALID_RECOGNIZED)
 
     def test_s16_invalid_pdf_unsigned_pdf_tampered_sig_and_unauthorized_save_rejected(self):
         before_count = DocumentVersion.objects.count()
-        signed_bytes, _ = make_synthetic_signed_pdf(self.pdf1_bytes)
+        signed_bytes = self._sign(self.pdf1_bytes)["bytes"]
 
         # Non-PDF original (PNG ID card) cannot be signed.
         with self.assertRaises(UnsupportedPdfError):
@@ -170,7 +159,6 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.alice,
                 self.alice_img_ver.id,
                 signed_bytes,
-                self._sample_summary(),
                 self.alice_ctx,
             )
 
@@ -180,7 +168,6 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.alice,
                 self.alice_pdf1_ver.id,
                 b"not a pdf at all",
-                self._sample_summary(),
                 self.alice_ctx,
             )
 
@@ -190,20 +177,17 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.alice,
                 self.alice_pdf1_ver.id,
                 self.pdf1_bytes,
-                self._sample_summary(),
                 self.alice_ctx,
             )
 
-        # Tampered signed PDF fails verify_callback and creates no new version.
+        # Tampered signatures fail mandatory verification.
         tampered = signed_bytes.replace(b"Alice Payslip", b"Alice Tamperd")
         with self.assertRaises(SignatureInvalidError):
             save_signed_version(
                 self.alice,
                 self.alice_pdf1_ver.id,
                 tampered,
-                self._sample_summary(),
                 self.alice_ctx,
-                verify_callback=verify_synthetic_signed_pdf,
             )
 
         # Unauthorized actor (Bob or Dave) cannot save signed version of Alice's PDF.
@@ -212,7 +196,6 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.bob,
                 self.alice_pdf1_ver.id,
                 signed_bytes,
-                self._sample_summary(),
                 self.bob_ctx,
             )
 
@@ -224,21 +207,17 @@ class DocumentVersionAndSigningTests(SharingTestCase):
                 self.alice,
                 self.alice_pdf1_ver.id,
                 signed_bytes,
-                self._sample_summary(),
                 closed,
             )
 
-        # Secret metadata rejected.
-        bad_summary = self._sample_summary()
-        bad_summary["metadata"] = {"private_key": "-----BEGIN PRIVATE KEY-----"}
-        with self.assertRaises(InvalidInputError):
-            save_signed_version(
-                self.alice,
-                self.alice_pdf1_ver.id,
-                signed_bytes,
-                bad_summary,
-                self.alice_ctx,
-            )
+        other_signed = self._sign(self.pdf2_bytes)["bytes"]
+        other_owner = sign_pdf_for_user(
+            self.bob, "BobPassword!1", self.pdf1_bytes, SimpleNamespace(reason="Loan"), create_missing=True
+        )
+        fake_pdf, _ = make_synthetic_signed_pdf(self.pdf1_bytes)
+        for rejected in (other_signed, other_owner["bytes"], fake_pdf):
+            with self.assertRaises(SignatureInvalidError):
+                save_signed_version(self.alice, self.alice_pdf1_ver.id, rejected, self.alice_ctx)
 
         self.assertEqual(DocumentVersion.objects.count(), before_count)
 
@@ -267,6 +246,13 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         pdf_ids = {v.version_id for v in pdf_versions}
         self.assertIn(str(self.alice_pdf1_ver.id), pdf_ids)
         self.assertNotIn(str(self.alice_img_ver.id), pdf_ids)
+        self.assertNotIn(str(v1.id), pdf_ids)
+        unlocked = list_owned_versions(self.alice, pdf_only=True, unlock_context=self.alice_ctx)
+        legacy = next(v for v in unlocked if v.version_id == str(v1.id))
+        self.assertEqual((legacy.filename, legacy.content_type), ("tax_return.pdf", "application/pdf"))
+        self.assertNotIn(str(self.alice_img_ver.id), {v.version_id for v in unlocked})
+        v1.refresh_from_db()
+        self.assertEqual((v1.filename, v1.content_type), ("", ""))
         self.assertEqual(
             next(v for v in pdf_versions if v.version_id == str(self.alice_pdf1_ver.id)).filename,
             "payslip.pdf",

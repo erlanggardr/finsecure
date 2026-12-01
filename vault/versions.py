@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-import re
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable
+from dataclasses import replace
+from typing import Any
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 
 from sharing.errors import (
     ConflictError,
@@ -26,36 +24,16 @@ from sharing.types import (
     VersionDTO,
     canonical_utc_iso,
     extract_muk,
-    parse_utc_datetime,
     parse_uuid,
 )
+
+from signatures.verification import verify_owned_revision
 
 from . import crypto_engine as ce
 from . import keys, sealing, storage
 from .models import DocumentVersion, SignedVersionMetadata, StoredObject
 
-log = logging.getLogger(__name__)
-
 MAX_SIGNED_PDF_BYTES = storage.RULES[storage.OFFICE]["max"]
-
-_FORBIDDEN_SUMMARY_KEYS = frozenset(
-    {
-        "private_key",
-        "private_pem",
-        "private_der",
-        "muk",
-        "dek",
-        "kek",
-        "ssk",
-        "raw_key",
-        "secret",
-        "password",
-        "passphrase",
-        "plaintext",
-    }
-)
-_HEX_FINGERPRINT_RE = re.compile(r"^[0-9a-fA-F:_-]{16,128}$")
-_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
 def _emit_version_audit(
@@ -208,6 +186,7 @@ def list_owned_versions(
     logical_document_id: Any | None = None,
     category: str | None = None,
     pdf_only: bool = False,
+    unlock_context: Any = None,
 ) -> list[VersionDTO]:
     """List immutable document versions owned by the authenticated actor."""
     _require_authenticated_actor(actor)
@@ -222,9 +201,30 @@ def list_owned_versions(
         qs = qs.filter(logical_document_id=parse_uuid(logical_document_id, "logical_document_id"))
     if category is not None:
         qs = qs.filter(category=category)
+    if unlock_context is None:
+        if pdf_only:
+            qs = qs.filter(content_type="application/pdf")
+        return [version_to_dto(v) for v in qs]
+
     if pdf_only:
-        qs = qs.filter(content_type="application/pdf")
-    return [version_to_dto(v) for v in qs]
+        qs = qs.filter(Q(content_type="application/pdf") | Q(content_type=""))
+    muk = extract_muk(actor, unlock_context, required_scope="key_wrap")
+    try:
+        versions = []
+        for version in qs.select_related("stored_object"):
+            dto = version_to_dto(version)
+            if not version.filename or not version.content_type:
+                try:
+                    meta = storage.read_meta(actor, muk, version.stored_object)
+                    dto = replace(dto, filename=meta["filename"], content_type=meta["mime"])
+                except ce.IntegrityError:
+                    if pdf_only:
+                        continue
+            if not pdf_only or dto.content_type == "application/pdf":
+                versions.append(dto)
+        return versions
+    finally:
+        del muk
 
 
 def read_owned_version(actor: Any, version_id: Any, unlock_context: Any) -> DocumentBytes:
@@ -290,91 +290,6 @@ def _validate_signed_pdf_bytes(pdf_bytes: Any) -> bytes:
     return pdf_bytes
 
 
-def _parse_signature_summary(signature_summary: Any) -> tuple[str, str, datetime | None, dict[str, Any]]:
-    if signature_summary is None:
-        raise InvalidInputError("signature_summary is required")
-
-    if isinstance(signature_summary, dict):
-        fingerprint = (
-            signature_summary.get("certificate_fingerprint")
-            or signature_summary.get("signer_fingerprint")
-        )
-        field_name = signature_summary.get("field_name") or signature_summary.get("signature_field_name")
-        signed_at_raw = signature_summary.get("signed_at_claimed")
-        extra_raw = signature_summary.get("metadata") or {}
-    else:
-        fingerprint = getattr(signature_summary, "certificate_fingerprint", None) or getattr(
-            signature_summary, "signer_fingerprint", None
-        )
-        field_name = getattr(signature_summary, "field_name", None) or getattr(
-            signature_summary, "signature_field_name", None
-        )
-        signed_at_raw = getattr(signature_summary, "signed_at_claimed", None)
-        extra_raw = getattr(signature_summary, "metadata", None) or {}
-
-    if not isinstance(fingerprint, str) or not _HEX_FINGERPRINT_RE.match(fingerprint.strip()):
-        raise InvalidInputError("signature_summary requires a valid certificate_fingerprint")
-    fingerprint = fingerprint.strip().lower()
-
-    if not isinstance(field_name, str) or not _FIELD_NAME_RE.match(field_name.strip()):
-        raise InvalidInputError("signature_summary requires a valid field_name")
-    field_name = field_name.strip()
-
-    signed_at_claimed: datetime | None = None
-    if signed_at_raw is not None:
-        if isinstance(signed_at_raw, (datetime, str)):
-            signed_at_claimed = parse_utc_datetime(signed_at_raw)
-        else:
-            raise InvalidInputError("signed_at_claimed must be an aware datetime or UTC ISO string")
-
-    if not isinstance(extra_raw, dict):
-        raise InvalidInputError("signature_summary metadata must be a dict")
-
-    clean_extra: dict[str, Any] = {}
-    for k, v in extra_raw.items():
-        if not isinstance(k, str) or k.lower() in _FORBIDDEN_SUMMARY_KEYS:
-            raise InvalidInputError("signature_summary metadata contains a forbidden key")
-        if isinstance(v, (bytes, bytearray, memoryview)):
-            raise InvalidInputError("signature_summary metadata must not contain raw bytes")
-        if isinstance(v, str) and "BEGIN PRIVATE KEY" in v:
-            raise InvalidInputError("signature_summary metadata must not contain private key material")
-        if isinstance(v, (str, int, float, bool)) or v is None:
-            clean_extra[k] = v[:256] if isinstance(v, str) else v
-        else:
-            raise InvalidInputError("signature_summary metadata values must be scalar JSON types")
-
-    return fingerprint, field_name, signed_at_claimed, clean_extra
-
-
-def _run_verify_callback(verify_callback: Callable[[bytes], Any], pdf_bytes: bytes) -> None:
-    try:
-        report = verify_callback(pdf_bytes)
-    except SignatureInvalidError:
-        raise
-    except UnsupportedPdfError:
-        raise
-    except Exception as exc:
-        raise SignatureInvalidError("Embedded PDF signature verification failed") from exc
-
-    if isinstance(report, dict):
-        if "integrity_ok" in report and "cryptographic_validity" in report:
-            ok = bool(report["integrity_ok"]) and bool(report["cryptographic_validity"])
-        elif "bottom_line" in report:
-            ok = bool(report["bottom_line"])
-        else:
-            ok = False
-    else:
-        integrity_ok = getattr(report, "integrity_ok", None)
-        crypto_valid = getattr(report, "cryptographic_validity", None)
-        if integrity_ok is not None and crypto_valid is not None:
-            ok = bool(integrity_ok) and bool(crypto_valid)
-        else:
-            ok = bool(getattr(report, "bottom_line", False))
-
-    if not ok:
-        raise SignatureInvalidError("Embedded PDF signature failed verification")
-
-
 def _signed_filename(original_filename: str, ordinal: int) -> str:
     clean = storage.clean_filename(original_filename or "document.pdf")
     if clean.lower().endswith(".pdf"):
@@ -427,10 +342,8 @@ def save_signed_version(
     actor: Any,
     original_version_id: Any,
     pdf_bytes: bytes,
-    signature_summary: Any,
     unlock_context: Any,
     *,
-    verify_callback: Callable[[bytes], Any] | None = None,
     idempotency_key: str | None = None,
 ) -> VersionDTO:
     """Persist an exact signed PDF as a new encrypted immutable DocumentVersion.
@@ -459,7 +372,6 @@ def save_signed_version(
 
     try:
         _validate_signed_pdf_bytes(pdf_bytes)
-        fingerprint, field_name, signed_at_claimed, extra_meta = _parse_signature_summary(signature_summary)
     except Exception as exc:
         code = getattr(exc, "code", None)
         _emit_version_audit(
@@ -490,19 +402,21 @@ def save_signed_version(
             )
             raise UnsupportedPdfError("Only PDF document versions can be signed")
 
-        if verify_callback is not None:
-            try:
-                _run_verify_callback(verify_callback, pdf_bytes)
-            except Exception as exc:
-                code = getattr(exc, "code", None)
-                _emit_version_audit(
-                    actor=actor,
-                    event_type="SIGNED_VERSION_SAVE_FAILED",
-                    outcome="FAILED",
-                    reason_code=code.value if code is not None else "SIGNATURE_INVALID",
-                    version_id=original.id,
-                )
-                raise
+        try:
+            verified = verify_owned_revision(pdf_bytes, loaded_orig.data, actor.pk)
+        except SignatureInvalidError:
+            _emit_version_audit(
+                actor=actor,
+                event_type="SIGNED_VERSION_SAVE_FAILED",
+                outcome="FAILED",
+                reason_code="SIGNATURE_INVALID",
+                version_id=original.id,
+            )
+            raise
+
+        fingerprint = verified["certificate_fingerprint"]
+        field_name = verified["field_name"]
+        signed_at_claimed = verified["signed_at_claimed"]
 
         if clean_idem is not None:
             if DocumentVersion.objects.filter(
@@ -555,7 +469,7 @@ def save_signed_version(
                         category=original.category,
                         ordinal=next_ordinal,
                         parent_version=original,
-                        filename=signed_name,
+                        filename=signed_name if original.filename else "",
                         content_type="application/pdf",
                         byte_length=len(pdf_bytes),
                         is_signed=True,
@@ -567,7 +481,6 @@ def save_signed_version(
                         signer_fingerprint=fingerprint,
                         signature_field_name=field_name,
                         signed_at_claimed=signed_at_claimed,
-                        summary_metadata=extra_meta,
                     )
                 break
             except ConflictError:
