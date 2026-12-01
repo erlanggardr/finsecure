@@ -1,0 +1,49 @@
+{% extends "_base.html" %}
+{% block title %}Borrower dashboard | FinSecure{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-3 py-4">
+  <div>
+    <h1>Borrower dashboard</h1>
+    <p class="mb-0 text-body-secondary">Review what officers have requested and manage access to your documents.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="{% url 'vault_dashboard' %}">My application</a>
+    <a class="btn btn-primary" href="{% url 'signatures:sign' %}">Sign a PDF</a>
+  </div>
+</header>
+<div class="row g-4 pb-4">
+  <section class="col-lg-7">
+    <h2 class="h4">Document requests</h2>
+    <div class="list-group">
+      {% for share_request in requests %}
+        <a class="list-group-item list-group-item-action" href="{% url 'sharing:review' share_request.id %}">
+          <div class="d-flex justify-content-between gap-2">
+            <strong class="text-break">{{ share_request.requester.username }}</strong>
+            <span>{{ share_request.get_state_display }}</span>
+          </div>
+          <div class="text-break">{{ share_request.reason }}</div>
+          <small class="text-body-secondary text-break">Loan {{ share_request.loan_id }}</small>
+        </a>
+      {% empty %}
+        <p class="text-body-secondary">No document requests yet.</p>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="col-lg-5">
+    <h2 class="h4">Approved access</h2>
+    <div class="list-group">
+      {% for grant in grants %}
+        <div class="list-group-item">
+          <strong class="text-break">Loan {{ grant.loan_id }}</strong>
+          <div class="small text-body-secondary">{{ grant.effective_state|title }} · Expires {{ grant.expires_at|slice:":10" }} {{ grant.expires_at|slice:"11:16" }} UTC</div>
+          {% if grant.effective_state == "ACTIVE" %}
+            <a class="d-inline-block mt-2" href="{% url 'sharing:export' grant.grant_id %}">Export encrypted key</a>
+          {% endif %}
+        </div>
+      {% empty %}
+        <p class="text-body-secondary">No approved grants.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

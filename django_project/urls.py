@@ -6,6 +6,8 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("accounts/", include("allauth.urls")),
     path("vault/", include("vault.urls")),
+    path("sharing/", include("sharing.urls")),
+    path("pdf/", include("signatures.urls")),
     path("", include("pages.urls")),
 ]
 

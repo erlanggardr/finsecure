@@ -1,0 +1,42 @@
+{% extends "_base.html" %}
+{% load crispy_forms_tags %}
+{% block title %}Verify a PDF | FinSecure{% endblock %}
+{% block content %}
+<section class="py-4 col-lg-8">
+  <h1>Verify a PDF</h1>
+  <p class="text-body-secondary">Check document integrity and whether FinSecure recognizes the embedded signer.</p>
+  <form method="post" enctype="multipart/form-data" class="card card-body mb-4">
+    {% csrf_token %}
+    {{ form|crispy }}
+    <div><button class="btn btn-primary" type="submit">Verify PDF</button></div>
+  </form>
+  {% if report %}
+    <section class="card card-body" aria-labelledby="verification-result">
+      <h2 id="verification-result" class="h4">Verification result</h2>
+      {% if report.status == "VALID_RECOGNIZED" %}
+        <p class="alert alert-success">Valid signature from a recognized FinSecure signer.</p>
+      {% elif report.status == "VALID_UNTRUSTED" %}
+        <p class="alert alert-warning">The signature is cryptographically valid. Trust could not be established for every signer.</p>
+      {% elif report.status == "INVALID" %}
+        <p class="alert alert-danger">Signature validation failed or the PDF contains unauthorized changes.</p>
+      {% elif report.status == "UNSIGNED" %}
+        <p class="alert alert-secondary">This PDF has no embedded signature.</p>
+      {% else %}
+        <p class="alert alert-danger">This PDF could not be read or uses an unsupported signature format.</p>
+      {% endif %}
+      {% if report.signatures %}
+        <ul class="list-group list-group-flush">
+          {% for signature in report.signatures %}
+            <li class="list-group-item px-0">
+              <strong>{{ signature.field_name }}</strong>
+              {% if signature.signer %}<span> · {{ signature.signer }}</span>{% endif %}
+              <div class="small text-body-secondary">{{ signature.status }}</div>
+              <div class="small text-break">{{ signature.certificate_fingerprint }}</div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+  {% endif %}
+</section>
+{% endblock %}

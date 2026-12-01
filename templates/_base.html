@@ -41,6 +41,15 @@
             <a class="nav-link" href="{% url 'vault_dashboard' %}">My application</a>
           </li>
           <li class="nav-item">
+            <a class="nav-link" href="{% url 'sharing:dashboard' %}">Document sharing</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'signatures:sign' %}">Sign PDF</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'signatures:verify' %}">Verify PDF</a>
+          </li>
+          <li class="nav-item">
             <a class="nav-link" href="{% url 'vault_demo' %}">Encrypt demo</a>
           </li>
           <li class="nav-item">

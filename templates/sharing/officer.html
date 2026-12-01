@@ -1,0 +1,83 @@
+{% extends "_base.html" %}
+{% load crispy_forms_tags %}
+{% block title %}Officer dashboard | FinSecure{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-3 py-4">
+  <div>
+    <h1>Officer dashboard</h1>
+    <p class="mb-0 text-body-secondary">Request document versions for assigned loans and open approved files.</p>
+  </div>
+  <a class="btn btn-primary" href="{% url 'sharing:import' %}">Import encrypted key</a>
+</header>
+
+{% if key_form %}
+  <section class="card card-body mb-4">
+    <h2 class="h4">Set up a sharing key</h2>
+    <p class="text-body-secondary">Create a sharing key so borrowers can approve requests for you.</p>
+    <form method="post" action="{% url 'sharing:create_sharing_key' %}">
+      {% csrf_token %}
+      {{ key_form|crispy }}
+      <button type="submit" class="btn btn-primary">Create sharing key</button>
+    </form>
+  </section>
+{% endif %}
+
+<div class="row g-4 pb-4">
+  <div class="col-lg-6">
+    <section class="mb-4">
+      <h2 class="h4">Assigned loans</h2>
+      <div class="list-group">
+        {% for assignment in assignments %}
+          <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="text-break">
+              <strong>{{ assignment.borrower.username }}</strong>
+              <div class="small text-body-secondary">Loan {{ assignment.loan_id }}</div>
+            </div>
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'sharing:request' assignment.id %}">Request documents</a>
+          </div>
+        {% empty %}
+          <p class="text-body-secondary">No active loan assignments.</p>
+        {% endfor %}
+      </div>
+    </section>
+    <section>
+      <h2 class="h4">Sent requests</h2>
+      <ul class="list-group">
+        {% for entry in requests %}
+          <li class="list-group-item">
+            <strong>{{ entry.state|title }}</strong> · {{ entry.reason }}
+            <div class="small text-body-secondary text-break">Loan {{ entry.loan_id }}</div>
+          </li>
+        {% empty %}
+          <li class="list-group-item text-body-secondary">No requests sent.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+  <section class="col-lg-6">
+    <h2 class="h4">Approved documents</h2>
+    <div class="list-group">
+      {% for grant in grants %}
+        <div class="list-group-item">
+          <strong class="text-break">Loan {{ grant.loan_id }}</strong>
+          <div class="small text-body-secondary">Expires {{ grant.expires_at|slice:":10" }} {{ grant.expires_at|slice:"11:16" }} UTC</div>
+          {% if grant.has_key_import %}
+            <ul class="list-unstyled mt-2 mb-0">
+              {% for item in grant.items %}
+                <li class="mb-1">
+                  <a class="text-break" href="{% url 'sharing:download' grant.grant_id item.shared_item_id %}">Download {{ item.filename }}</a>
+                  {% if item.is_signed %}<span class="small text-body-secondary">· Signed PDF</span>{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="mt-2 mb-0">Import the borrower’s encrypted key to open this grant.</p>
+          {% endif %}
+        </div>
+      {% empty %}
+        <p class="text-body-secondary">No active grants.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}
