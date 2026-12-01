@@ -9,7 +9,8 @@ from key_management.services import (
     unlock_private_key,
 )
 
-from key_management.errors import ForbiddenError
+from key_management.errors import ForbiddenError, SignatureInvalidError
+from .pdf_verifier import verify
 
 from .certificates import make_certificate
 from .models import SigningCertificate
@@ -28,4 +29,7 @@ def sign_pdf_for_user(user, password, pdf_bytes, options):
                 defaults={"certificate_der": lambda: make_certificate(handle, name).public_bytes(serialization.Encoding.DER)},
             )
             certificate = x509.load_der_x509_certificate(bytes(record.certificate_der))
-            return sign_pdf(pdf_bytes, handle, certificate, options)
+            result = sign_pdf(pdf_bytes, handle, certificate, options)
+            if not verify(result["bytes"], certificate)["bottom_line"]:
+                raise SignatureInvalidError("Signed PDF didn't pass")
+            return result
