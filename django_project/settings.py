@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "debug_toolbar",
     # Local
     "accounts",
+    "key_management",
     "pages",
 ]
 
