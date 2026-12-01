@@ -166,6 +166,7 @@ def _seal_into(user, muk, category, filename, mime, data):
     try:
         for cipher in ce.CIPHERS:
             _write_blob(obj, cipher, sealed.blobs[cipher])
+        obj._version_meta = (filename, mime)
         obj.save(force_insert=True)
     except Exception:
         _discard_files(obj)

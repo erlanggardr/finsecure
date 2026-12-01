@@ -1,9 +1,9 @@
 from django.contrib.auth.signals import user_logged_in, user_logged_out
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from .keyring import keyring
-from .models import StoredObject
+from .models import DocumentVersion, StoredObject
 
 
 @receiver(user_logged_in)
@@ -30,3 +30,23 @@ def remove_blob_files(sender, instance, **kwargs):
         field = getattr(instance, f"{cipher}_file")
         if field:
             field.storage.delete(field.name)
+
+
+@receiver(post_save, sender=StoredObject)
+def create_initial_document_version(sender, instance, created, **kwargs):
+    if not created or getattr(instance, "_skip_auto_version", False):
+        return
+    filename, content_type = getattr(instance, "_version_meta", ("", ""))
+    DocumentVersion.objects.get_or_create(
+        stored_object=instance,
+        defaults={
+            "logical_document_id": instance.id,
+            "owner_id": instance.owner_id,
+            "category": instance.category,
+            "ordinal": 1,
+            "filename": (filename or "")[:120],
+            "content_type": (content_type or "")[:128],
+            "byte_length": instance.plain_size,
+            "is_signed": False,
+        },
+    )

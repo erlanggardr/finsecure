@@ -62,3 +62,98 @@ class StoredObject(models.Model):
 
     def __str__(self):
         return f"StoredObject({self.id}, {self.category})"
+
+
+class DocumentVersion(models.Model):
+    """Immutable version record pointing to one encrypted StoredObject."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    logical_document_id = models.UUIDField(db_index=True)
+    stored_object = models.OneToOneField(
+        StoredObject,
+        on_delete=models.CASCADE,
+        related_name="document_version",
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="document_versions",
+    )
+    category = models.CharField(max_length=16, choices=StoredObject.CATEGORIES)
+    ordinal = models.PositiveIntegerField()
+    parent_version = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="child_versions",
+    )
+    filename = models.CharField(max_length=120, blank=True, default="")
+    content_type = models.CharField(max_length=128, blank=True, default="")
+    byte_length = models.PositiveBigIntegerField()
+    is_signed = models.BooleanField(default=False)
+    idempotency_key = models.CharField(max_length=128, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["logical_document_id", "ordinal"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["logical_document_id", "ordinal"],
+                name="uniq_docversion_logical_ordinal",
+            ),
+            models.UniqueConstraint(
+                fields=["owner", "parent_version", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False),
+                name="uniq_docversion_sign_idempotency",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["owner", "category"]),
+            models.Index(fields=["owner", "logical_document_id", "ordinal"]),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("DocumentVersion records are immutable once persisted.")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"DocumentVersion({self.id}, v{self.ordinal}, signed={self.is_signed})"
+
+
+class SignedVersionMetadata(models.Model):
+    """Display cache of signature metadata returned by the PDF signing service.
+
+    Never authoritative for signature validity or trust; real verification must
+    always parse the decrypted PDF bytes directly.
+    """
+
+    version = models.OneToOneField(
+        DocumentVersion,
+        on_delete=models.CASCADE,
+        related_name="signed_metadata",
+    )
+    parent_version = models.ForeignKey(
+        DocumentVersion,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="signed_derivatives",
+    )
+    signer_fingerprint = models.CharField(max_length=128)
+    signature_field_name = models.CharField(max_length=128)
+    signed_at_claimed = models.DateTimeField(null=True, blank=True)
+    summary_metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("SignedVersionMetadata records are immutable once persisted.")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"SignedVersionMetadata({self.version_id}, {self.signature_field_name})"
