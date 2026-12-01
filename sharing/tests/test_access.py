@@ -14,6 +14,7 @@ from sharing.errors import (
     ExpiredError,
     ForbiddenError,
     IntegrityFailedError,
+    InvalidInputError,
     NotFoundError,
     RevokedError,
 )
@@ -215,11 +216,15 @@ class SharedDocumentAccessTests(SharingTestCase):
             self.assertNotIn(self.alice_muk.hex(), serialized)
             self.assertNotIn(self.bob_muk.hex(), serialized)
 
-        # Scoped audit selector blocks unrelated users.
+        # Scoped audit selector blocks unrelated users and rejects malformed limits.
         self.assertTrue(len(list_audit_events_for_actor(self.alice, grant_id=grant.grant_id)) >= 1)
         self.assertTrue(len(list_audit_events_for_actor(self.bob, grant_id=grant.grant_id)) >= 1)
         with self.assertRaises(NotFoundError):
             list_audit_events_for_actor(self.carol, grant_id=grant.grant_id)
+        with self.assertRaises(InvalidInputError):
+            list_audit_events_for_actor(self.alice, limit="invalid")
+        with self.assertRaises(InvalidInputError):
+            list_audit_events_for_actor(self.alice, limit=True)
 
     def test_no_production_stub_fallback_when_key_management_absent(self):
         # Production KeyManagementBackend must fail loudly rather than falling back to a stub.

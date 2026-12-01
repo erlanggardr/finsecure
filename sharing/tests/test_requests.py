@@ -74,6 +74,11 @@ class ShareRequestTests(SharingTestCase):
             request_share(self.bob, self.alice.pk, [self.alice_pdf1_ver.id], str(uuid.uuid4()), "Wrong loan")
         with self.assertRaises(ForbiddenError):
             request_share(self.bob, self.dave.pk, [self.dave_pdf_ver.id], self.loan_id, "Wrong borrower")
+        # Malformed non-numeric borrower_id fails cleanly with ForbiddenError instead of ORM ValueError.
+        with self.assertRaises(ForbiddenError):
+            request_share(self.bob, "not-a-user-id", [self.alice_pdf1_ver.id], self.loan_id, "Bad borrower")
+        with self.assertRaises(ForbiddenError):
+            list_requestable_versions_for_officer(self.bob, "not-a-user-id", self.loan_id)
 
         self.assertEqual(ShareRequest.objects.count(), 0)
         self.assertTrue(

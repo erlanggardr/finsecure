@@ -14,7 +14,7 @@ from django.db.models import Q
 from vault.models import DocumentVersion
 from vault.versions import list_owned_versions, sync_owner_versions
 
-from .errors import ForbiddenError, NotFoundError
+from .errors import ForbiddenError, InvalidInputError, NotFoundError
 from .models import (
     RecipientKeyImport,
     ShareAuditEvent,
@@ -267,7 +267,12 @@ def list_audit_events_for_actor(
 ) -> list[AuditEventDTO]:
     """List audit events scoped strictly to resources involving actor."""
     require_authenticated_actor(actor)
-    bounded_limit = max(1, min(int(limit), 500))
+    if isinstance(limit, bool):
+        raise InvalidInputError("limit must be an integer")
+    try:
+        bounded_limit = max(1, min(int(limit), 500))
+    except (ValueError, TypeError) as exc:
+        raise InvalidInputError("limit must be an integer") from exc
 
     owned_request_ids = list(
         ShareRequest.objects.filter(Q(borrower_id=actor.pk) | Q(requester_id=actor.pk)).values_list("id", flat=True)

@@ -79,12 +79,15 @@ def actor_is_authorized_officer_for_loan(actor: Any, loan_id: Any, borrower_id: 
         policy_fn = import_string(policy_path) if isinstance(policy_path, str) else policy_path
         return bool(policy_fn(actor, norm_loan_id, borrower_id))
 
-    return LoanOfficerAssignment.objects.filter(
-        loan_id=norm_loan_id,
-        borrower_id=borrower_id,
-        officer_id=actor.pk,
-        is_active=True,
-    ).exists()
+    try:
+        return LoanOfficerAssignment.objects.filter(
+            loan_id=norm_loan_id,
+            borrower_id=borrower_id,
+            officer_id=actor.pk,
+            is_active=True,
+        ).exists()
+    except (ValueError, TypeError):
+        return False
 
 
 def has_matching_import(actor: Any, grant: ShareGrant) -> bool:

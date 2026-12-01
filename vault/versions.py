@@ -116,7 +116,8 @@ def register_version_for_stored_object(
 
 def sync_owner_versions(owner: Any) -> int:
     """Adapt any unversioned StoredObject rows for owner as v1 without decrypting."""
-    missing = StoredObject.objects.filter(owner=owner, document_version__isnull=True)
+    owner_pk = getattr(owner, "pk", owner)
+    missing = StoredObject.objects.filter(owner_id=owner_pk, document_version__isnull=True)
     created = 0
     for obj in missing.iterator():
         _, was_created = DocumentVersion.objects.get_or_create(

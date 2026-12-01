@@ -155,7 +155,10 @@ def request_share(
     norm_loan_id = normalize_id(loan_id, "loan_id")
 
     User = get_user_model()
-    borrower = User.objects.filter(pk=borrower_id, is_active=True).first()
+    try:
+        borrower = User.objects.filter(pk=borrower_id, is_active=True).first()
+    except (ValueError, TypeError):
+        borrower = None
     if (
         borrower is None
         or borrower.pk == actor.pk
