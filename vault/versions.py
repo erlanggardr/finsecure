@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 
 from sharing.errors import (
     ConflictError,
@@ -69,12 +69,7 @@ def _require_authenticated_actor(actor: Any) -> None:
         raise ForbiddenError("Authenticated active user is required")
 
 
-def register_version_for_stored_object(
-    stored_object: StoredObject,
-    *,
-    filename: str = "",
-    content_type: str = "",
-) -> DocumentVersion:
+def register_version_for_stored_object(stored_object: StoredObject) -> DocumentVersion:
     """Idempotently ensure a StoredObject has a v1 DocumentVersion record."""
     version, _ = DocumentVersion.objects.get_or_create(
         stored_object=stored_object,
@@ -83,8 +78,6 @@ def register_version_for_stored_object(
             "owner_id": stored_object.owner_id,
             "category": stored_object.category,
             "ordinal": 1,
-            "filename": storage.clean_filename(filename) if filename else "",
-            "content_type": (content_type or "")[:128],
             "byte_length": stored_object.plain_size,
             "is_signed": False,
         },
@@ -171,8 +164,8 @@ def version_to_dto(version: DocumentVersion) -> VersionDTO:
         category=version.category,
         ordinal=version.ordinal,
         parent_version_id=str(version.parent_version_id) if version.parent_version_id else None,
-        filename=version.filename,
-        content_type=version.content_type,
+        filename="",
+        content_type="",
         byte_length=version.byte_length,
         is_signed=version.is_signed,
         created_at=canonical_utc_iso(version.created_at),
@@ -201,27 +194,28 @@ def list_owned_versions(
         qs = qs.filter(logical_document_id=parse_uuid(logical_document_id, "logical_document_id"))
     if category is not None:
         qs = qs.filter(category=category)
-    if unlock_context is None:
-        if pdf_only:
-            qs = qs.filter(content_type="application/pdf")
+    if unlock_context is None and not pdf_only:
         return [version_to_dto(v) for v in qs]
 
     if pdf_only:
-        qs = qs.filter(Q(content_type="application/pdf") | Q(content_type=""))
+        qs = qs.filter(category=storage.OFFICE)
     muk = extract_muk(actor, unlock_context, required_scope="key_wrap")
     try:
         versions = []
-        for version in qs.select_related("stored_object"):
-            dto = version_to_dto(version)
-            if not version.filename or not version.content_type:
-                try:
-                    meta = storage.read_meta(actor, muk, version.stored_object)
-                    dto = replace(dto, filename=meta["filename"], content_type=meta["mime"])
-                except ce.IntegrityError:
-                    if pdf_only:
-                        continue
-            if not pdf_only or dto.content_type == "application/pdf":
-                versions.append(dto)
+        qs = qs.select_related("stored_object").only(
+            "id", "logical_document_id", "owner", "category", "ordinal", "parent_version",
+            "byte_length", "is_signed", "created_at", "stored_object__id",
+            "stored_object__category", "stored_object__meta", "signed_metadata",
+        )
+        for version in qs:
+            try:
+                meta = storage.read_meta(actor, muk, version.stored_object)
+            except ce.IntegrityError:
+                if not pdf_only:
+                    versions.append(version_to_dto(version))
+                continue
+            if not pdf_only or meta["mime"] == "application/pdf":
+                versions.append(replace(version_to_dto(version), filename=meta["filename"], content_type=meta["mime"]))
         return versions
     finally:
         del muk
@@ -469,8 +463,6 @@ def save_signed_version(
                         category=original.category,
                         ordinal=next_ordinal,
                         parent_version=original,
-                        filename=signed_name if original.filename else "",
-                        content_type="application/pdf",
                         byte_length=len(pdf_bytes),
                         is_signed=True,
                         idempotency_key=clean_idem,
@@ -519,7 +511,7 @@ def save_signed_version(
                 "signer_fingerprint": fingerprint,
             },
         )
-        return version_to_dto(new_version)
+        return replace(version_to_dto(new_version), filename=signed_name, content_type="application/pdf")
     finally:
         del muk
 

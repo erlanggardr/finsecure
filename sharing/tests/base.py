@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from Crypto.PublicKey import RSA
 from django.contrib.auth import get_user_model
@@ -86,7 +86,10 @@ class SharingTestMixin:
             self.alice.pk, "SHARING", self.alice_ctx, rsa_key=_RSA_POOL[2]
         )
 
-        self.loan_id = str(uuid.uuid4())
+        with patch("vault.storage.kyc_missing", return_value=[]):
+            loan = vault_storage.store_loan(self.alice, self.alice_muk, 500_000, "business")
+        self.loan_id = str(loan.pk)
+        self.loan_version_id = str(loan.document_version.pk)
         self.assignment = LoanOfficerAssignment.objects.create(
             loan_id=self.loan_id,
             borrower=self.alice,

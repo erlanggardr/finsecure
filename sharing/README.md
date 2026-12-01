@@ -14,7 +14,7 @@ Import backend services from `sharing.services` (and version helpers from `vault
 - `get_shared_document(actor, grant_id, shared_item_id, unlock_context, *, now=None) -> DocumentBytes`
 - `revoke_share(actor, grant_id, *, now=None) -> GrantDTO`
 - `read_owned_version(actor, version_id, unlock_context) -> DocumentBytes`
-- `save_signed_version(actor, original_version_id, pdf_bytes, signature_summary, unlock_context, *, verify_callback=None, idempotency_key=None) -> VersionDTO`
+- `save_signed_version(actor, original_version_id, pdf_bytes, unlock_context, *, idempotency_key=None) -> VersionDTO`
 
 Scoped non-secret selectors live in `sharing.selectors`:
 
@@ -25,24 +25,26 @@ Scoped non-secret selectors live in `sharing.selectors`:
 - `get_grant_for_actor(actor, grant_id, *, now=None)`
 - `list_grant_items_for_actor(actor, grant_id, *, now=None)`
 - `list_audit_events_for_actor(actor, *, grant_id=None, request_id=None, limit=100)`
-- `list_owned_versions(actor, *, logical_document_id=None, category=None, pdf_only=False)`
+- `list_owned_versions(actor, *, logical_document_id=None, category=None, pdf_only=False, unlock_context=None)`
 
-All services enforce authentication, role/loan authority, object ownership, state transitions, and shared `ErrorCode` exceptions (`sharing.errors`, re-exporting `key_management.errors` when installed) independent of HTTP views.
+Services enforce scoped access, object ownership and state transitions at the application layer. PDF-only listings require an owner unlock. Authorized listings decrypt the stored filename and MIME type from vault metadata.
 
 ## 2. Schema and Migration Ownership
 
-- **`vault` (`0004_documentversion_signedversionmetadata_and_more`, `0005_backfill_document_versions`)**:
+- **`vault`**:
   - `DocumentVersion`: immutable version pointer (`logical_document_id`, `ordinal`, `parent_version`, `stored_object`, `is_signed`, `idempotency_key`). Pre-existing Assignment 1 `StoredObject` rows are adapted as `ordinal=1` without decrypting or modifying original bytes.
-  - `SignedVersionMetadata`: immutable display-only cache of P4 signer metadata (`signer_fingerprint`, `signature_field_name`, `signed_at_claimed`). Never used as verification authority; verification always parses decrypted PDF bytes.
-- **`sharing` (`0001_initial`)**:
+  - `SignedVersionMetadata`: immutable display-only cache of P4 signer metadata (`signer_fingerprint`, `signature_field_name`, `signed_at_claimed`). Verification always parses decrypted PDF bytes. The signing time is a claim with no independently verified timestamp.
+- **`sharing`**:
   - `LoanOfficerAssignment`, `ShareRequest`, `RequestedItem`, `ShareGrant`, `SharedItem`, `RecipientKeyImport`, `ShareAuditEvent`.
-  - No raw KEK, MUK, DEK, SSK, private key, or plaintext is stored in any database column or audit record.
+  - No raw KEK, MUK, DEK, SSK, private key, or document body is stored in the database or audit records. Shared copies retain attachment names and MIME types as grant metadata.
 
 ## 3. State Machine and Access Control
 
 - `ShareRequest`: `PENDING -> APPROVED` (creates one `ShareGrant`), `PENDING -> REJECTED`, or `PENDING -> CANCELLED` (requester only).
 - `ShareGrant`: stored state `ACTIVE` or `REVOKED`. Effective `EXPIRED` state is derived dynamically on every operation from UTC `now >= expires_at` without relying on a background job. Revoked or expired grants never return to active.
 - Every `get_shared_document` call re-validates actor identity, loan assignment policy, grant state, expiry (checked again before returning bytes), matching `RecipientKeyImport`, unlock context, authoritative AAD reconstruction, and full AES-256-GCM tag verification.
+- Document versions referenced by requests or signed child versions are protected from deletion.
+- Officer assignments require a submitted vault loan owned by the borrower. Authority ends if the loan is withdrawn.
 - Revocation and expiry block all future server-mediated access; copies already downloaded by an authorized recipient remain outside system control.
 
 ## 4. Private Ciphertext Storage and Trust Boundary
@@ -59,6 +61,6 @@ All services enforce authentication, role/loan authority, object ownership, stat
 
 ## 6. Integration Points (P1, P2, P4)
 
-- **P1 (`accounts/`, `lending/`, views)**: call `sharing.services` and `sharing.selectors` directly; map `CryptoError.code` to HTTP status codes; configure `settings.SHARING_LOAN_AUTH_POLICY` to plug in `lending` loan-officer authorization if P1 manages loan assignments outside `LoanOfficerAssignment`.
+- **P1 (`accounts/`, `lending/`, views)**: call `sharing.services` and `sharing.selectors` directly; map `CryptoError.code` to HTTP status codes; an optional `settings.SHARING_LOAN_AUTH_POLICY` can replace the assignment lookup after checking the submitted loan.
 - **P2 (`key_management/`)**: `sharing.crypto.KeyManagementBackend` delegates directly to `key_management.services` with zero production stubs. If `key_management` is missing in production, calls fail with `ImproperlyConfigured`.
-- **P4 (`signatures/`)**: call `read_owned_version` to obtain exact owned PDF bytes, sign via P4 `sign_pdf`, and persist via `save_signed_version(..., verify_callback=verify_pdf)`. `save_signed_version` stores the exact signed byte sequence with a fresh DEK and never modifies the PDF or auto-adds it to prior grants.
+- **P4 (`signatures/`)**: call `read_owned_version` to obtain exact owned PDF bytes, sign via P4 `sign_pdf`, and persist via `save_signed_version`. This boundary verifies the embedded owner signature and its direct relationship to the original revision, derives signature metadata internally, and stores the exact signed bytes with a fresh DEK. Existing grants retain their original scope.

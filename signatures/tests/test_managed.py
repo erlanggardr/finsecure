@@ -42,7 +42,6 @@ class ManagedSigningTests(TestCase):
         cls.pdf = make_synthetic_pdf("Original PDF")
         obj = storage.store_file(cls.owner, muk, storage.OFFICE, "legacy.pdf", cls.pdf)
         cls.original = DocumentVersion.objects.get(stored_object=obj)
-        DocumentVersion.objects.filter(pk=cls.original.pk).update(filename="", content_type="")
 
     def test_owned_signing_requires_password_consent_and_ownership(self):
         with self.assertRaises(LockedError):
@@ -61,7 +60,8 @@ class ManagedSigningTests(TestCase):
             signed = read_owned_version(self.owner, second.version_id, context)
         self.assertEqual(original.data, self.pdf)
         self.assertEqual(second.parent_version_id, first.version_id)
-        self.assertEqual(DocumentVersion.objects.get(pk=first.version_id).filename, "")
+        self.assertEqual(first.filename, "legacy_signed_v2.pdf")
+        self.assertFalse({"filename", "content_type"} & {field.name for field in DocumentVersion._meta.fields})
         report = verify_managed_pdf(signed.data)
         self.assertEqual(report["status"], VALID_RECOGNIZED)
         self.assertEqual(len(report["signatures"]), 2)

@@ -1,4 +1,5 @@
 from django.contrib.auth.signals import user_logged_in, user_logged_out
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
@@ -24,19 +25,22 @@ def forget_key(sender, request, user, **kwargs):
 
 
 @receiver(post_delete, sender=StoredObject)
-def remove_blob_files(sender, instance, **kwargs):
-    # cascades (deleting a user) skip delete_object, so clean the files here
+def remove_blob_files(sender, instance, using, **kwargs):
+    # Clean up direct and cascading deletes after the database commits.
     for cipher in ("aes", "des", "rc4"):
         field = getattr(instance, f"{cipher}_file")
         if field:
-            field.storage.delete(field.name)
+            transaction.on_commit(
+                lambda storage=field.storage, name=field.name: storage.delete(name),
+                using=using,
+                robust=True,
+            )
 
 
 @receiver(post_save, sender=StoredObject)
 def create_initial_document_version(sender, instance, created, **kwargs):
     if not created or getattr(instance, "_skip_auto_version", False):
         return
-    filename, content_type = getattr(instance, "_version_meta", ("", ""))
     DocumentVersion.objects.get_or_create(
         stored_object=instance,
         defaults={
@@ -44,8 +48,6 @@ def create_initial_document_version(sender, instance, created, **kwargs):
             "owner_id": instance.owner_id,
             "category": instance.category,
             "ordinal": 1,
-            "filename": (filename or "")[:120],
-            "content_type": (content_type or "")[:128],
             "byte_length": instance.plain_size,
             "is_signed": False,
         },

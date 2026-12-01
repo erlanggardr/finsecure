@@ -1,0 +1,24 @@
+name: Django checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: uv sync --locked --python 3.12
+      - run: uv run --locked python manage.py check
+      - run: uv run --locked python manage.py makemigrations --check --dry-run
+      - run: uv run --locked python manage.py migrate --noinput
+      - run: uv run --locked python manage.py test
+      - run: uv run --locked python -m pytest --disable-plugin-autoload -q signatures/tests

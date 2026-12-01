@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -33,16 +34,17 @@ class DocumentWorkflowTests(TestCase):
         cls.officer.groups.add(officers)
         cls.outsider.groups.add(officers)
 
-        cls.assignment = LoanOfficerAssignment.objects.create(
-            loan_id="loan-42", borrower=cls.borrower, officer=cls.officer,
-        )
         muk = provision_user_key(cls.borrower, cls.password)
         provision_user_key(cls.officer, cls.password)
         provision_user_key(cls.outsider, cls.password)
+        with patch("vault.storage.kyc_missing", return_value=[]):
+            loan = storage.store_loan(cls.borrower, muk, 500_000, "business")
+        cls.assignment = LoanOfficerAssignment.objects.create(
+            loan_id=str(loan.pk), borrower=cls.borrower, officer=cls.officer,
+        )
         cls.pdf = make_synthetic_pdf("Loan attachment")
         obj = storage.store_file(cls.borrower, muk, storage.OFFICE, "application.pdf", cls.pdf)
         cls.original = DocumentVersion.objects.get(stored_object=obj)
-        DocumentVersion.objects.filter(pk=cls.original.pk).update(filename="", content_type="")
 
     def setUp(self):
         cache.clear()
@@ -143,9 +145,17 @@ class DocumentWorkflowTests(TestCase):
         })
         self.assertContains(verified, "Valid signature from a recognized FinSecure signer")
         self.assertContains(verified, self.borrower.username)
+        self.assertContains(verified, "Signer-reported time")
+        self.assertContains(verified, "No independent timestamp was verified")
 
-        self.assignment.is_active = False
-        self.assignment.save(update_fields=["is_active"])
+        revoke = reverse("sharing:revoke", args=[grant.pk])
+        self.assertContains(self.borrower_browser.get(dashboard), "Revoke access")
+        self.assertEqual(self.borrower_browser.get(revoke).status_code, 405)
+        self.assertEqual(self.borrower_browser.post(revoke).status_code, 403)
+        self.assertEqual(self._post(self.officer_browser, revoke, {}).status_code, 404)
+        self.assertRedirects(self._post(self.borrower_browser, revoke, {}), dashboard)
+        grant.refresh_from_db()
+        self.assertEqual(grant.state, ShareGrant.REVOKED)
         self.assertNotContains(self.officer_browser.get(dashboard), "application_signed_v2.pdf")
         self.assertRedirects(self.officer_browser.get(shared_url), dashboard)
 
@@ -161,3 +171,19 @@ class DocumentWorkflowTests(TestCase):
         self.assertEqual(share_request.state, ShareRequest.REJECTED)
         self.assertFalse(ShareGrant.objects.exists())
         self.assertContains(self.officer_browser.get(reverse("sharing:dashboard")), "Rejected")
+
+    def test_only_requesting_officer_can_cancel_pending_request(self):
+        dashboard = reverse("sharing:dashboard")
+        request_url = reverse("sharing:request", args=[self.assignment.pk])
+        self._post(self.officer_browser, request_url, {"items": [str(self.original.pk)], "reason": "Review original"})
+        share_request = ShareRequest.objects.get()
+        cancel = reverse("sharing:cancel", args=[share_request.pk])
+        self.assertContains(self.officer_browser.get(dashboard), "Cancel request")
+        self.assertEqual(self.officer_browser.get(cancel).status_code, 405)
+        self.assertEqual(self.officer_browser.post(cancel).status_code, 403)
+        self.assertEqual(self._post(self.outsider_browser, cancel, {}).status_code, 404)
+        self.assertEqual(self._post(self.borrower_browser, cancel, {}).status_code, 404)
+        self.assertRedirects(self._post(self.officer_browser, cancel, {}), dashboard)
+        share_request.refresh_from_db()
+        self.assertEqual(share_request.state, ShareRequest.CANCELLED)
+        self.assertNotContains(self.officer_browser.get(dashboard), "Cancel request")

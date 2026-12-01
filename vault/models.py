@@ -85,11 +85,9 @@ class DocumentVersion(models.Model):
         "self",
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.RESTRICT,
         related_name="child_versions",
     )
-    filename = models.CharField(max_length=120, blank=True, default="")
-    content_type = models.CharField(max_length=128, blank=True, default="")
     byte_length = models.PositiveBigIntegerField()
     is_signed = models.BooleanField(default=False)
     idempotency_key = models.CharField(max_length=128, null=True, blank=True)
@@ -138,7 +136,7 @@ class SignedVersionMetadata(models.Model):
         DocumentVersion,
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.RESTRICT,
         related_name="signed_derivatives",
     )
     signer_fingerprint = models.CharField(max_length=128)

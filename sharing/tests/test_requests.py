@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 
+from django.core.exceptions import ValidationError
+
 from sharing.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
-from sharing.models import ShareAuditEvent, ShareRequest
+from sharing.models import LoanOfficerAssignment, ShareAuditEvent, ShareRequest
 from sharing.selectors import (
     get_request_for_actor,
     list_borrower_requests,
@@ -23,7 +25,7 @@ class ShareRequestTests(SharingTestCase):
         returned_ids = {v.version_id for v in requestable}
         self.assertEqual(
             returned_ids,
-            {str(self.alice_pdf1_ver.id), str(self.alice_pdf2_ver.id), str(self.alice_img_ver.id)},
+            {str(self.alice_pdf1_ver.id), str(self.alice_pdf2_ver.id), str(self.alice_img_ver.id), self.loan_version_id},
         )
         # Ensure officer metadata does not expose sensitive fields or Dave's documents.
         self.assertNotIn(str(self.dave_pdf_ver.id), returned_ids)
@@ -52,6 +54,23 @@ class ShareRequestTests(SharingTestCase):
             get_request_for_actor(self.carol, req.request_id)
         with self.assertRaises(NotFoundError):
             get_request_for_actor(self.dave, req.request_id)
+
+    def test_assignment_requires_a_submitted_loan_owned_by_the_borrower(self):
+        for loan_id in ("invented", str(uuid.uuid4()), self.loan_id, str(self.dave_pdf_ver.stored_object_id)):
+            with self.subTest(loan_id=loan_id), self.assertRaises(ValidationError):
+                LoanOfficerAssignment.objects.create(loan_id=loan_id, borrower=self.dave, officer=self.bob)
+
+        # Legacy rows or bulk operations cannot bypass the live loan check.
+        bogus_id = str(uuid.uuid4())
+        LoanOfficerAssignment.objects.bulk_create([
+            LoanOfficerAssignment(loan_id=bogus_id, borrower=self.dave, officer=self.bob),
+        ])
+        with self.assertRaises(ForbiddenError):
+            list_requestable_versions_for_officer(self.bob, self.dave.pk, bogus_id)
+
+        self.alice.vault_objects.get(pk=self.loan_id).delete()
+        with self.assertRaises(ForbiddenError):
+            list_requestable_versions_for_officer(self.bob, self.alice.pk, self.loan_id)
 
     def test_s1_unauthorized_officer_or_borrower_cannot_list_or_request(self):
         # Unassigned officer Carol cannot inspect Alice's versions or create a request.

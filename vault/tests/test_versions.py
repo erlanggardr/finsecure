@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.db.models.deletion import RestrictedError
 
 from sharing.errors import (
     ConflictError,
@@ -70,6 +73,11 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         self.assertEqual(hashlib.sha256(read_v2.data).hexdigest(), hashlib.sha256(signed_bytes).hexdigest())
         self.assertEqual(verify_managed_pdf(read_v2.data)["status"], VALID_RECOGNIZED)
 
+        # The original cannot be deleted while a signed version refers to it.
+        with self.assertRaises(RestrictedError):
+            vault_storage.delete_object(self.alice, self.alice_pdf1_obj.id)
+        self.assertEqual(DocumentVersion.objects.get(pk=v2.version_id).parent_version_id, self.alice_pdf1_ver.id)
+
         # Original v1 remains byte-for-byte unchanged and uses a distinct DEK.
         read_v1 = read_owned_version(self.alice, self.alice_pdf1_ver.id, self.alice_ctx)
         self.assertEqual(read_v1.data, self.pdf1_bytes)
@@ -110,6 +118,11 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         )
         env1 = export_envelope(self.alice, grant1.grant_id, self.alice_ctx, now=self.base_now)
         import_envelope(self.bob, env1.to_json(), self.bob_ctx, now=self.base_now)
+
+        # Requested versions remain in history even after an approval.
+        with self.assertRaises(RestrictedError):
+            vault_storage.delete_object(self.alice, self.alice_pdf1_obj.id)
+        self.assertTrue(self.alice_pdf1_ver.share_requests.filter(request_id=req1.request_id).exists())
 
         # Alice creates signed v2.
         signed_bytes = self._sign(self.pdf1_bytes)["bytes"]
@@ -221,6 +234,22 @@ class DocumentVersionAndSigningTests(SharingTestCase):
 
         self.assertEqual(DocumentVersion.objects.count(), before_count)
 
+    def test_restricted_delete_preserves_file_backed_ciphertext(self):
+        with patch.object(vault_storage, "INLINE_LIMIT", 0):
+            obj = vault_storage.store_file(
+                self.alice, self.alice_muk, vault_storage.OFFICE, "protected.pdf", self.pdf1_bytes,
+            )
+        requested = request_share(
+            self.bob, self.alice.pk, [obj.document_version.pk], self.loan_id, "Protect the request history",
+        )
+
+        with self.captureOnCommitCallbacks(execute=True), self.assertRaises(RestrictedError):
+            vault_storage.delete_object(self.alice, obj.pk)
+
+        self.assertTrue(obj.document_version.share_requests.filter(request_id=requested.request_id).exists())
+        for cipher in ("aes", "des", "rc4"):
+            self.assertEqual(vault_storage.load_object(self.alice, self.alice_muk, obj.pk, cipher).data, self.pdf1_bytes)
+
     def test_s18_legacy_stored_object_adaptation_and_a1_upload_read_paths(self):
         # Simulate a pre-migration StoredObject that lacked a DocumentVersion row.
         DocumentVersion.objects.filter(stored_object=self.alice_pdf2_obj).delete()
@@ -241,22 +270,14 @@ class DocumentVersionAndSigningTests(SharingTestCase):
         versions = list_owned_versions(self.alice)
         self.assertEqual(len(versions), StoredObject.objects.filter(owner=self.alice).count())
 
-        # pdf_only returns PDF uploads from Assignment 1 store_file and excludes PNG images.
-        pdf_versions = list_owned_versions(self.alice, pdf_only=True)
-        pdf_ids = {v.version_id for v in pdf_versions}
-        self.assertIn(str(self.alice_pdf1_ver.id), pdf_ids)
-        self.assertNotIn(str(self.alice_img_ver.id), pdf_ids)
-        self.assertNotIn(str(v1.id), pdf_ids)
+        self.assertTrue(all(not version.filename and not version.content_type for version in versions))
+        with self.assertRaises(LockedError):
+            list_owned_versions(self.alice, pdf_only=True)
         unlocked = list_owned_versions(self.alice, pdf_only=True, unlock_context=self.alice_ctx)
-        legacy = next(v for v in unlocked if v.version_id == str(v1.id))
-        self.assertEqual((legacy.filename, legacy.content_type), ("tax_return.pdf", "application/pdf"))
-        self.assertNotIn(str(self.alice_img_ver.id), {v.version_id for v in unlocked})
-        v1.refresh_from_db()
-        self.assertEqual((v1.filename, v1.content_type), ("", ""))
-        self.assertEqual(
-            next(v for v in pdf_versions if v.version_id == str(self.alice_pdf1_ver.id)).filename,
-            "payslip.pdf",
-        )
+        by_id = {version.version_id: version for version in unlocked}
+        self.assertEqual(by_id[str(v1.id)].filename, "tax_return.pdf")
+        self.assertEqual(by_id[str(self.alice_pdf1_ver.id)].content_type, "application/pdf")
+        self.assertNotIn(str(self.alice_img_ver.id), by_id)
 
     def test_backfill_migration_function_preserves_ciphertext_and_digest(self):
         from importlib import import_module

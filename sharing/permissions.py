@@ -74,6 +74,10 @@ def actor_is_authorized_officer_for_loan(actor: Any, loan_id: Any, borrower_id: 
     if normalize_id(actor.pk, "actor_id") == norm_borrower_id:
         return False
 
+    norm_loan_id = LoanOfficerAssignment.submitted_loan_id(norm_loan_id, borrower_id)
+    if norm_loan_id is None:
+        return False
+
     policy_path = getattr(settings, "SHARING_LOAN_AUTH_POLICY", None)
     if policy_path:
         policy_fn = import_string(policy_path) if isinstance(policy_path, str) else policy_path

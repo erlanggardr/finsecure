@@ -38,6 +38,10 @@ def dashboard(request):
         assignments = LoanOfficerAssignment.objects.filter(
             officer=actor, is_active=True, borrower__is_active=True,
         ).select_related("borrower").order_by("loan_id")
+        assignments = [
+            assignment for assignment in assignments
+            if actor_is_authorized_officer_for_loan(actor, assignment.loan_id, assignment.borrower_id)
+        ]
         grants = [
             grant for grant in selectors.list_recipient_grants(actor, include_inactive=False)
             if actor_is_authorized_officer_for_loan(actor, grant.loan_id, grant.owner_id)
@@ -167,6 +171,34 @@ def review_request(request, request_id):
     return render(request, "sharing/review.html", {
         "share_request": share_request, "choices": choices, "form": form,
     })
+
+
+@never_cache
+@require_POST
+@login_required
+def cancel_request(request, request_id):
+    get_object_or_404(ShareRequest, pk=request_id, requester=request.user)
+    try:
+        services.cancel_share_request(request.user, request_id)
+    except CryptoError as exc:
+        messages.error(request, exc.message)
+    else:
+        messages.success(request, "Document request cancelled.")
+    return redirect("sharing:dashboard")
+
+
+@never_cache
+@require_POST
+@login_required
+def revoke_access(request, grant_id):
+    get_object_or_404(ShareGrant, pk=grant_id, owner=request.user)
+    try:
+        services.revoke_share(request.user, grant_id)
+    except CryptoError as exc:
+        messages.error(request, exc.message)
+    else:
+        messages.success(request, "Access revoked. Previously downloaded copies remain with the recipient.")
+    return redirect("sharing:dashboard")
 
 
 @never_cache

@@ -8,6 +8,7 @@ from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.cache import cache
+from django.db.models.deletion import RestrictedError
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -330,7 +331,10 @@ def delete(request, muk, object_id):
         storage.delete_object(request.user, object_id)
     except storage.ObjectNotFound:
         raise Http404
-    messages.success(request, "Item deleted.")
+    except RestrictedError:
+        messages.error(request, "This item is part of a signed version or a sharing request and must stay in your vault.")
+    else:
+        messages.success(request, "Item deleted.")
     return redirect("vault_dashboard")
 
 

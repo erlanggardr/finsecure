@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models.deletion import RestrictedError
 
 from . import crypto_engine as ce
 from . import keys, sealing
@@ -166,7 +167,6 @@ def _seal_into(user, muk, category, filename, mime, data):
     try:
         for cipher in ce.CIPHERS:
             _write_blob(obj, cipher, sealed.blobs[cipher])
-        obj._version_meta = (filename, mime)
         obj.save(force_insert=True)
     except Exception:
         _discard_files(obj)
@@ -181,7 +181,7 @@ def store_file(user, muk, category, filename, data: bytes) -> StoredObject:
 
 
 def store_profile(user, muk, fields: dict) -> StoredObject:
-    """One profile per user; saving again replaces it."""
+    """Keep the latest profile and any earlier profiles referenced by requests."""
     payload = sealing.dump_json(fields)
     if len(payload) > PROFILE_MAX:
         raise UploadRejected("Profile data is too large.")
@@ -189,13 +189,12 @@ def store_profile(user, muk, fields: dict) -> StoredObject:
         old = list(StoredObject.objects.filter(owner=user, category=PROFILE))
         obj = _seal_into(user, muk, PROFILE, "profile.json", "application/json", payload)
         for item in old:
-            _delete(item)
+            try:
+                item.delete()
+            except RestrictedError:
+                # A requested profile remains available as an immutable version.
+                continue
     return obj
-
-
-def _delete(obj):
-    _discard_files(obj)
-    obj.delete()
 
 
 def _get(user, object_id) -> StoredObject:
@@ -291,4 +290,4 @@ def load_loan(user, muk, cipher="aes"):
 
 
 def delete_object(user, object_id) -> None:
-    _delete(_get(user, object_id))
+    _get(user, object_id).delete()

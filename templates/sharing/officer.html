@@ -47,6 +47,12 @@
           <li class="list-group-item">
             <strong>{{ entry.state|title }}</strong> · {{ entry.reason }}
             <div class="small text-body-secondary text-break">Loan {{ entry.loan_id }}</div>
+            {% if entry.state == "PENDING" %}
+              <form class="mt-2" method="post" action="{% url 'sharing:cancel' entry.request_id %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-secondary">Cancel request</button>
+              </form>
+            {% endif %}
           </li>
         {% empty %}
           <li class="list-group-item text-body-secondary">No requests sent.</li>

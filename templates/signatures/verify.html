@@ -31,6 +31,9 @@
               <strong>{{ signature.field_name }}</strong>
               {% if signature.signer %}<span> · {{ signature.signer }}</span>{% endif %}
               <div class="small text-body-secondary">{{ signature.status }}</div>
+              {% if signature.signed_at_claimed %}
+                <div class="small">Signer-reported time {{ signature.signed_at_claimed|date:"Y-m-d H:i T" }}. No independent timestamp was verified.</div>
+              {% endif %}
               <div class="small text-break">{{ signature.certificate_fingerprint }}</div>
             </li>
           {% endfor %}

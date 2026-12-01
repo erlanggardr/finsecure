@@ -180,13 +180,15 @@ class LifecycleTests(StorageBase):
     def test_delete_removes_row_and_all_files(self):
         obj = storage.store_file(self.alice, self.alice_muk, storage.VIDEO, "live.mp4", MP4)
         self.assertEqual(len(self.files_on_disk()), 3)
-        storage.delete_object(self.alice, obj.id)
+        with self.captureOnCommitCallbacks(execute=True):
+            storage.delete_object(self.alice, obj.id)
         self.assertEqual(self.files_on_disk(), [])
         self.assertEqual(StoredObject.objects.count(), 0)
 
     def test_deleting_a_user_removes_their_files(self):
         storage.store_file(self.alice, self.alice_muk, storage.VIDEO, "live.mp4", MP4)
-        self.alice.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.alice.delete()
         self.assertEqual(self.files_on_disk(), [])
 
     def test_failed_save_leaves_no_files_behind(self):

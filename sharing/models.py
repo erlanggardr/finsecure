@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone as dt_timezone
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
@@ -45,6 +46,29 @@ class LoanOfficerAssignment(models.Model):
             models.Index(fields=["officer", "is_active"]),
             models.Index(fields=["loan_id", "borrower", "is_active"]),
         ]
+
+    @staticmethod
+    def submitted_loan_id(loan_id, borrower_id):
+        from vault.models import StoredObject
+
+        try:
+            loan_pk = uuid.UUID(str(loan_id))
+            exists = StoredObject.objects.filter(pk=loan_pk, owner_id=borrower_id, category=StoredObject.LOAN).exists()
+        except (ValueError, TypeError):
+            return None
+        return str(loan_pk) if exists else None
+
+    def clean(self):
+        super().clean()
+        loan_id = self.submitted_loan_id(self.loan_id, self.borrower_id)
+        if loan_id is not None:
+            self.loan_id = loan_id
+        elif self.is_active or self._state.adding:
+            raise ValidationError({"loan_id": "Enter the ID of an existing loan submitted by this borrower."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"LoanOfficerAssignment(loan={self.loan_id}, officer={self.officer_id}, active={self.is_active})"
@@ -125,7 +149,7 @@ class RequestedItem(models.Model):
     )
     original_version = models.ForeignKey(
         "vault.DocumentVersion",
-        on_delete=models.CASCADE,
+        on_delete=models.RESTRICT,
         related_name="share_requests",
     )
     created_at = models.DateTimeField(auto_now_add=True)

@@ -1,42 +1,47 @@
-# Assignment 1 - Information Security
+# FinSecure · Information Security Assignments 1–3
 
-FinSecure is a small online-loan (pinjol) app built with Django. A borrower has to finish e-KYC before asking for a loan: personal details, an ID card (KTP) photo, proof of income (PDF/DOC/XLS) and a selfie video with a liveness check. All of it is stored encrypted with AES, DES and RC4, and only the owner can read it back.
-
-## Scenario
-
-A lender collects the ID card, the face and the income of each borrower in one place. If the database leaks, an attacker can apply for loans in someone else's name, so the stored data must be unreadable without the owner's password. There is one role, the borrower. Nobody else, including an admin, can open the data, so a forgotten password means the data is lost.
-
-The loan itself is only an amount and a purpose (no term, interest or scoring). It unlocks once all four KYC steps are done, one request per user.
+FinSecure is a Django prototype for an Indonesian online lender (pinjol). Borrowers complete e-KYC, submit a loan, and choose which private documents an assigned officer can access. Borrowers can sign and verify PDF attachments.
 
 ## Features
 
-- **Ciphers:** AES-256-CBC, DES-CBC and RC4, each with Encrypt-then-MAC (HMAC-SHA256). RC4 gets a fresh per-message key from a random nonce and drops the first 3072 keystream bytes.
-- **Three copies per item:** personal data, ID card, documents and video are each stored once per cipher, with a keyed digest of the plaintext. Small copies live in the database row, large ones on disk under random UUID names. File names and MIME types are encrypted too.
-- **Keys:** password -> PBKDF2 key (KEK) -> per-user master key -> per-item data key -> subkeys for each cipher and the MAC. Unlocked keys stay in server memory for the session.
-- **Owner-only access:** queries are filtered by user, other users get a 404, and every download is verified (HMAC and plaintext digest) before it is returned. Items can be downloaded with a chosen cipher and deleted.
-- **Liveness video:** the camera opens as soon as the video step loads and the user follows one random instruction (see below).
-- **Benchmark:** a page and a management command that compare the three ciphers (repeated downloads, ciphertext differences, size overhead).
+- **Assignment 1 · Encrypted vault.** Personal details, ID images, income documents, selfie videos, and loan records are sealed in the vault. Owner access requires an unlocked vault. The benchmark preserves the coursework’s AES-256-CBC, DES-CBC, and RC4 copies with HMAC-SHA256. Filenames and MIME types for vault documents come from encrypted metadata.
+- **Assignment 2 · Consent-based sharing.** An officer assigned to an existing submitted loan requests immutable document versions. The borrower approves a subset for a fixed period or rejects the request. Approval generates a fresh AES-256-GCM key for the grant. The borrower exports the RSA-OAEP-encrypted envelope and sends it outside the application. The officer imports it and downloads the approved copies. The key is encrypted under each party’s vault master key at rest. Officers can cancel pending requests and borrowers can revoke active access.
+- **Assignment 3 · PDF signatures.** The borrower unlocks a separate signing key and explicitly confirms first-time key creation. The application embeds the signature and saves an encrypted new version after checking signer identity and revision integrity. Verification distinguishes recognized signers, unknown signers, invalid signatures, unsigned PDFs, and unreadable files.
 
 ## Project structure
 
-- `vault/` - encryption engine, key hierarchy, keyring, storage, liveness check, benchmarks
-- `accounts/` - user registration, authentication, custom user model
-- `pages/` - home and about pages
-- `django_project/` - settings, URLs, WSGI/ASGI
+- `vault/` covers document encryption, the keyring, e-KYC, loan submission, benchmarks, and document versions.
+- `key_management/` covers RSA key pairs, MUK wrapping, AES-GCM, and recipient key envelopes.
+- `sharing/` covers officer assignments, requests, grants, encrypted copies, and audit events.
+- `signatures/` covers PDF signing, the certificate registry, and verification.
+- `accounts/`, `pages/`, `templates/`, and `django_project/` cover authentication, pages, and Django configuration.
 
 ## Setup
 
-Requires Python 3.12+.
+Install Python 3.12+ and uv. From the repo root, run the following.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python manage.py migrate
-python manage.py runserver
+uv sync --locked
+uv run python manage.py migrate
+uv run python manage.py createsuperuser
+uv run python manage.py runserver
 ```
 
-Open http://127.0.0.1:8000, sign up, and follow **My application**. Encrypted files are written to `vault_data/` (git-ignored).
+Open `http://127.0.0.1:8000`. Vault files go to `vault_data/` and private shared ciphertext goes to `sharing_vault_data/`.
+
+## Demo
+
+1. Create separate borrower and officer accounts. As the borrower, open **My application**, complete e-KYC, submit a loan, and copy the **Loan ID** shown on that page.
+2. In Django admin, add the officer to the `lending_officer` group and create a **Loan officer assignment** using the borrower, officer, and submitted Loan ID.
+3. As the borrower, open **Sign PDF**, select an uploaded PDF and enter the vault password. Confirm key creation on the first signing. Download the new signed version.
+4. As the officer, open **Document sharing**, create a sharing key, and request the signed version or an image from the assigned loan. Use **Cancel request** to withdraw a pending request.
+5. As the borrower, open the request and approve the specific versions and expiry, or reject it. Export the encrypted JSON key after approval and transfer it to the officer outside FinSecure.
+6. As the officer, import the JSON key, download the approved PDF, and upload it to **Verify PDF**. For third-party verification, run `pdfsig -nocert signed.pdf` with Poppler installed.
+7. As the borrower, click **Revoke access**. The officer loses future downloads. Previously downloaded copies remain with the recipient. The vault retains versions referenced by signatures or sharing requests.
+
+The PDF’s signing time is a signer claim. FinSecure does not verify an independent timestamp. Its self-signed certificates can be trusted manually in a third-party reader after confirming the certificate fingerprint.
+
+The Docker image starts one threaded Gunicorn worker because the unlocked vault keyring is process-local. DES and RC4 are retained for coursework comparison. The legacy ciphers and this process-local key setup are unsuitable for a production financial service.
 
 ## Liveness check
 
@@ -46,9 +51,9 @@ The models come from [manhcuong02/eKYC](https://github.com/manhcuong02/eKYC) (MT
 
 ```bash
 git clone https://github.com/manhcuong02/eKYC vendor/ekyc
-pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
-pip install -r requirements-liveness.txt
-python manage.py runserver
+uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
+uv pip install -r requirements-liveness.txt
+uv run python manage.py runserver
 ```
 
 - The check is on when `vendor/ekyc` exists (or the path in `EKYC_PATH`). `LIVENESS_ENGINE=off` turns it off and the video step becomes a normal file upload.
@@ -65,7 +70,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout certs/key.pem -out ce
   -subj "/CN=<laptop-ip>" -addext "subjectAltName=IP:<laptop-ip>"
 
 DJANGO_ALLOWED_HOSTS=<laptop-ip> DJANGO_CSRF_TRUSTED_ORIGINS=https://<laptop-ip>:8443 \
-gunicorn django_project.wsgi -b 0.0.0.0:8443 \
+uv run gunicorn django_project.wsgi -b 0.0.0.0:8443 \
   --certfile certs/cert.pem --keyfile certs/key.pem \
   --workers 1 --worker-class gthread --threads 8 --timeout 120
 ```
@@ -80,12 +85,14 @@ Open `https://<laptop-ip>:8443` on a phone on the same Wi-Fi and accept the cert
 ## Tests and benchmark
 
 ```bash
-python manage.py test
-python manage.py benchmark_vault   # results go to bench_out/
+uv run python manage.py check
+uv run python manage.py makemigrations --check --dry-run
+uv run python manage.py test
+uv run python -m pytest --disable-plugin-autoload -q signatures/tests
+uv run python manage.py benchmark_vault
 ```
 
-The tests run without torch (the liveness engine is stubbed). Benchmark numbers depend on the machine, so run it on your own.
-
+The suite runs without Torch. Two frame-decoding tests require OpenCV, and the third-party PDF test requires Poppler’s `pdfsig`. Benchmark results are written to `bench_out/`.
 
 ## Other links or AI Chat we use:
 - https://claude.ai/share/9ef6f9cb-3048-467f-a655-f82bba41020f

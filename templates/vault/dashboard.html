@@ -86,6 +86,7 @@
       <div>
         {% if complete and not loan %}<a class="btn btn-primary" href="{% url 'vault_loan' %}">Request a loan</a>{% endif %}
         {% for e in loan_items %}
+        <p class="small text-body-secondary text-break">Loan ID {{ e.id }}</p>
         <form method="post" action="{% url 'vault_delete' e.id %}" onsubmit="return confirm('Withdraw this loan request?');">
           {% csrf_token %}
           <button class="btn btn-outline-danger">Withdraw</button>

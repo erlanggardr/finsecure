@@ -37,7 +37,13 @@
           <strong class="text-break">Loan {{ grant.loan_id }}</strong>
           <div class="small text-body-secondary">{{ grant.effective_state|title }} · Expires {{ grant.expires_at|slice:":10" }} {{ grant.expires_at|slice:"11:16" }} UTC</div>
           {% if grant.effective_state == "ACTIVE" %}
-            <a class="d-inline-block mt-2" href="{% url 'sharing:export' grant.grant_id %}">Export encrypted key</a>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+              <a href="{% url 'sharing:export' grant.grant_id %}">Export encrypted key</a>
+              <form method="post" action="{% url 'sharing:revoke' grant.grant_id %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-danger">Revoke access</button>
+              </form>
+            </div>
           {% endif %}
         </div>
       {% empty %}
