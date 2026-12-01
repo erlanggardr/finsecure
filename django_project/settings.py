@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     # Local
     "accounts",
     "pages",
+    "sharing",
 ]
 
 # https://docs.djangoproject.com/en/dev/ref/settings/#middleware
@@ -158,6 +159,9 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 
 # Encrypted vault blobs (never served directly; downloads go through an authenticated view).
 MEDIA_ROOT = BASE_DIR / "vault_data"
+
+# Private encrypted storage for Assignment 2 shared copies (never publicly served).
+SHARING_STORAGE_ROOT = BASE_DIR / "sharing_vault_data"
 
 # "ekyc" checks the selfie video with the models from github.com/manhcuong02/eKYC; "off" accepts any video.
 # Unset, it turns on when the eKYC repo is found at EKYC_PATH.

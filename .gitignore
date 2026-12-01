@@ -11,6 +11,7 @@ __pycache__/
 instance/
 /uploads/
 /vault_data/
+/sharing_vault_data/
 
 # Benchmark output (regenerate with `python -m vault.bench`)
 bench_results.csv
