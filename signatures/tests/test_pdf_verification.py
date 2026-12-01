@@ -1,4 +1,4 @@
-from pdf_verifier import verify
+from signatures.pdf_verifier import verify
 
 
 def test_valid_signature_is_trusted(signed_pdf, key_and_cert):

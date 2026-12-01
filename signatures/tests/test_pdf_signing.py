@@ -1,13 +1,22 @@
 from io import BytesIO
 
 import pytest
+from cryptography.hazmat.primitives import hashes
 from pyhanko.pdf_utils.reader import PdfFileReader
 
-from pdf_signer import sign_pdf
+from key_management.errors import ExpiredError
+from signatures.pdf_signer import sign_pdf
 
 
 def test_result_has_expected_keys(signed_result):
-    assert set(signed_result) == {"bytes", "field_name", "subject", "size"}
+    assert set(signed_result) == {
+        "bytes", "field_name", "subject", "size", "certificate_fingerprint",
+    }
+
+
+def test_fingerprint_matches_certificate(signed_result, key_and_cert):
+    _, cert = key_and_cert
+    assert signed_result["certificate_fingerprint"] == cert.fingerprint(hashes.SHA256()).hex()
 
 
 def test_output_is_a_pdf(signed_pdf):
@@ -24,7 +33,6 @@ def test_signed_pdf_is_larger_than_original(plain_pdf, signed_pdf):
 
 
 def test_original_bytes_preserved(plain_pdf, signed_pdf):
-    # incremental update: the original file must remain untouched at the start
     assert signed_pdf.startswith(plain_pdf)
 
 
@@ -58,9 +66,9 @@ def test_subject_in_result(signed_result, key_and_cert):
 
 
 def test_field_names_differ_between_signings(plain_pdf, key_and_cert, options):
-    key, cert = key_and_cert
-    a = sign_pdf(plain_pdf, key, cert, options)
-    b = sign_pdf(plain_pdf, key, cert, options)
+    handle, cert = key_and_cert
+    a = sign_pdf(plain_pdf, handle, cert, options)
+    b = sign_pdf(plain_pdf, handle, cert, options)
     assert a["field_name"] != b["field_name"]
 
 
@@ -68,12 +76,18 @@ def test_mismatched_key_and_certificate_is_rejected(
     plain_pdf, key_and_cert, other_key_and_cert, options
 ):
     _, cert = key_and_cert
-    other_key, _ = other_key_and_cert
-    with pytest.raises(ValueError):
-        sign_pdf(plain_pdf, other_key, cert, options)
+    other_handle, _ = other_key_and_cert
+    with pytest.raises(ValueError):          # sesuaikan dengan error asli milik temanmu
+        sign_pdf(plain_pdf, other_handle, cert, options)
+
+
+def test_expired_certificate_is_rejected(plain_pdf, expired_key_and_cert, options):
+    handle, cert = expired_key_and_cert
+    with pytest.raises(ExpiredError):
+        sign_pdf(plain_pdf, handle, cert, options)
 
 
 def test_invalid_pdf_input_raises(key_and_cert, options):
-    key, cert = key_and_cert
+    handle, cert = key_and_cert
     with pytest.raises(Exception):
-        sign_pdf(b"this is not a pdf", key, cert, options)
+        sign_pdf(b"this is not a pdf", handle, cert, options)
