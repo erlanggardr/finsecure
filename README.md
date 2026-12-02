@@ -16,23 +16,44 @@ FinSecure is a Django prototype for an Indonesian online lender (pinjol). Borrow
 - `signatures/` covers PDF signing, the certificate registry, and verification.
 - `accounts/`, `pages/`, `templates/`, and `django_project/` cover authentication, pages, and Django configuration.
 
-## Setup
+## Local setup
 
-Install Python 3.12+ and uv. From the repo root, run the following.
+Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). Use Python 3.12 for this setup, especially if you plan to enable webcam liveness. uv can download Python 3.12 if it is missing. The default database is SQLite and starts as a local `db.sqlite3` file.
+
+### Install and prepare the database
 
 ```bash
-uv sync --locked
-uv run python manage.py migrate
-uv run python manage.py createsuperuser
-uv run python manage.py runserver
+git clone https://github.com/erlanggardr/finsecure.git
+cd finsecure
+uv sync --locked --inexact --python 3.12
+uv run --no-sync python manage.py migrate
 ```
 
-Open `http://127.0.0.1:8000`. Vault files go to `vault_data/` and private shared ciphertext goes to `sharing_vault_data/`.
+Run the remaining commands from the `finsecure` directory. The base install accepts a selfie video file. For a webcam challenge, install the optional [liveness dependencies](#enable-webcam-liveness) before starting the server.
+
+### Create the Django superuser
+
+```bash
+uv run --no-sync python manage.py createsuperuser
+```
+
+Enter a username, an email address if desired, and a password. Django hides the password as you type. Run this once per local database. Use this account to manage users and assign loan officers in Django admin. Create separate borrower and officer accounts through the app for the demo.
+
+### Start FinSecure
+
+```bash
+uv run --no-sync python manage.py runserver
+```
+
+- Open [FinSecure](http://127.0.0.1:8000/) to sign up as a borrower or officer.
+- Open [Django admin](http://127.0.0.1:8000/admin/) and sign in with the superuser's username and password.
+
+Vault files go to `vault_data/` and private shared ciphertext goes to `sharing_vault_data/`.
 
 ## Demo
 
 1. Create separate borrower and officer accounts. As the borrower, open **My application**, complete e-KYC, submit a loan, and copy the **Loan ID** shown on that page.
-2. In Django admin, add the officer to the `lending_officer` group and create a **Loan officer assignment** using the borrower, officer, and submitted Loan ID.
+2. In Django admin, open **Groups** and create `lending_officer` if it is missing. Open **Users**, add the officer to that group, and save. Under **Sharing**, add a **Loan officer assignment** using the borrower, officer, and submitted Loan ID.
 3. As the borrower, open **Sign PDF**, select an uploaded PDF and enter the vault password. Confirm key creation on the first signing. Download the new signed version.
 4. As the officer, open **Document sharing**, create a sharing key, and request the signed version or an image from the assigned loan. Use **Cancel request** to withdraw a pending request.
 5. As the borrower, open the request and approve the specific versions and expiry, or reject it. Export the encrypted JSON key after approval and transfer it to the officer outside FinSecure.
@@ -43,21 +64,21 @@ The PDF’s signing time is a signer claim. FinSecure does not verify an indepen
 
 The Docker image starts one threaded Gunicorn worker because the unlocked vault keyring is process-local. DES and RC4 are retained for coursework comparison. The legacy ciphers and this process-local key setup are unsuitable for a production financial service.
 
-## Liveness check
+## Enable webcam liveness
 
 The server picks one instruction at random (smile, surprise, turn left or right, blink). The browser records about 7 seconds of video, the server decodes frames from that same video, and the video is stored only if the instruction is detected. Frames stay in memory and are never written to disk. A challenge works once and expires after two minutes, and a user gets 10 attempts per hour.
 
 The models come from [manhcuong02/eKYC](https://github.com/manhcuong02/eKYC) (MTCNN, emotion, face orientation and blink detection). That repo is a desktop app, so only its model classes are imported. The server-side checking logic is adapted from a Django port of it.
 
-From the FinSecure repository root, initialize the pinned eKYC submodule and install the webcam dependencies with Python 3.12.
+After the [base install](#install-and-prepare-the-database), run these commands from the FinSecure directory.
 
 ```bash
 git submodule update --init
-uv sync --locked --inexact --python 3.12
-uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
-uv pip install -r requirements-liveness.txt
-uv run --no-sync python manage.py runserver
+uv pip install --python .venv --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
+uv pip install --python .venv -r requirements-liveness.txt
 ```
+
+Start or restart the server. Open **My application**, go to the selfie video step, and allow camera access when the browser prompts you.
 
 - The submodule lives at `vendor/ekyc` and includes the weights FinSecure uses. The first check loads the models.
 - The check starts automatically when the submodule is initialized. `EKYC_PATH` can override the checkout path. Set `LIVENESS_ENGINE=off` to use normal video upload.
@@ -89,11 +110,11 @@ Open `https://<laptop-ip>:8443` on a phone on the same Wi-Fi and accept the cert
 ## Tests and benchmark
 
 ```bash
-uv run python manage.py check
-uv run python manage.py makemigrations --check --dry-run
-uv run python manage.py test
-uv run python -m pytest --disable-plugin-autoload -q signatures/tests
-uv run python manage.py benchmark_vault
+uv run --no-sync python manage.py check
+uv run --no-sync python manage.py makemigrations --check --dry-run
+uv run --no-sync python manage.py test
+uv run --no-sync python -m pytest --disable-plugin-autoload -q signatures/tests
+uv run --no-sync python manage.py benchmark_vault
 ```
 
 The suite runs without Torch. Two frame-decoding tests require OpenCV, and the third-party PDF test requires Poppler’s `pdfsig`. Benchmark results are written to `bench_out/`.
@@ -101,4 +122,6 @@ The suite runs without Torch. Two frame-decoding tests require OpenCV, and the t
 ## Other links or AI Chat we use:
 - https://claude.ai/share/9ef6f9cb-3048-467f-a655-f82bba41020f
 - https://claude.ai/share/a8ecbb9a-b0ef-46e1-b1b8-36ad6642676b
+- https://chatgpt.com/share/6b0f8f99-b3e4-83ec-824c-89958b5e24ba
 - https://github.com/manhcuong02/eKYC
+
