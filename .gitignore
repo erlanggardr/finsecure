@@ -25,8 +25,9 @@ bench_results.csv
 # Benchmark output
 bench_out/
 
-# eKYC models (not redistributed, see README)
-vendor/
+# Local vendor files. The eKYC checkout is a tracked submodule.
+/vendor/*
+!/vendor/ekyc
 
 # local https certificate for phone testing
 certs/

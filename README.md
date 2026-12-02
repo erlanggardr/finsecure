@@ -49,16 +49,20 @@ The server picks one instruction at random (smile, surprise, turn left or right,
 
 The models come from [manhcuong02/eKYC](https://github.com/manhcuong02/eKYC) (MTCNN, emotion, face orientation and blink detection). That repo is a desktop app, so only its model classes are imported. The server-side checking logic is adapted from a Django port of it.
 
+From the FinSecure repository root, initialize the pinned eKYC submodule and install the webcam dependencies with Python 3.12.
+
 ```bash
-git clone https://github.com/manhcuong02/eKYC vendor/ekyc
+git submodule update --init
+uv sync --locked --inexact --python 3.12
 uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
 uv pip install -r requirements-liveness.txt
-uv run python manage.py runserver
+uv run --no-sync python manage.py runserver
 ```
 
-- The check is on when `vendor/ekyc` exists (or the path in `EKYC_PATH`). `LIVENESS_ENGINE=off` turns it off and the video step becomes a normal file upload.
-- The clone already contains the weights this check uses. The first check loads the models, so it is slower.
-- Browsers only allow the camera on `localhost` or HTTPS.
+- The submodule lives at `vendor/ekyc` and includes the weights FinSecure uses. The first check loads the models.
+- The check starts automatically when the submodule is initialized. `EKYC_PATH` can override the checkout path. Set `LIVENESS_ENGINE=off` to use normal video upload.
+- Use `uv run --no-sync` after installing the optional dependencies so uv leaves them installed. The standard Docker image uses the base dependencies and skips the submodule.
+- Browsers allow camera access on `localhost` or HTTPS.
 
 ### Trying it on a phone
 
@@ -70,7 +74,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout certs/key.pem -out ce
   -subj "/CN=<laptop-ip>" -addext "subjectAltName=IP:<laptop-ip>"
 
 DJANGO_ALLOWED_HOSTS=<laptop-ip> DJANGO_CSRF_TRUSTED_ORIGINS=https://<laptop-ip>:8443 \
-uv run gunicorn django_project.wsgi -b 0.0.0.0:8443 \
+uv run --no-sync gunicorn django_project.wsgi -b 0.0.0.0:8443 \
   --certfile certs/cert.pem --keyfile certs/key.pem \
   --workers 1 --worker-class gthread --threads 8 --timeout 120
 ```

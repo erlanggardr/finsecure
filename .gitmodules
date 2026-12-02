@@ -1,0 +1,3 @@
+[submodule "vendor/ekyc"]
+	path = vendor/ekyc
+	url = https://github.com/manhcuong02/eKYC.git
