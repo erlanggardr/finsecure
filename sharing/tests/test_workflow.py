@@ -100,16 +100,23 @@ class DocumentWorkflowTests(TestCase):
         self.assertEqual(UserKeyPair.objects.get(user=self.officer).purpose, UserKeyPair.SHARING)
 
         request_url = reverse("sharing:request", args=[self.assignment.pk])
-        self.assertContains(self.officer_browser.get(request_url), "Signed")
-        self.assertNotContains(self.officer_browser.get(request_url), "application.pdf")
+        default_request = self.officer_browser.get(request_url)
+        self.assertContains(default_request, "Signed · Latest")
+        self.assertNotContains(default_request, str(self.original.pk))
+        self.assertNotContains(default_request, "application.pdf")
         self.assertEqual(self.outsider_browser.get(request_url).status_code, 404)
+        history_url = f"{request_url}?history=1"
+        self.assertContains(self.officer_browser.get(history_url), str(self.original.pk))
         self.assertRedirects(
-            self._post(self.officer_browser, request_url, {"items": [str(signed.pk)], "reason": "Review loan PDF"}),
+            self._post(self.officer_browser, history_url, {
+                "items": [str(signed.pk), str(self.original.pk)], "reason": "Review loan PDF",
+            }),
             dashboard,
         )
 
         share_request = ShareRequest.objects.get()
         review = reverse("sharing:review", args=[share_request.pk])
+        self.assertContains(self.borrower_browser.get(review), "application.pdf")
         self.assertContains(self.borrower_browser.get(review), "application_signed_v2.pdf")
         self.assertEqual(self.officer_browser.get(review).status_code, 404)
         approval = {"items": [str(signed.pk)], "days": 7, "password": self.password, "decision": "approve"}
@@ -136,6 +143,13 @@ class DocumentWorkflowTests(TestCase):
         })
         self.assertRedirects(imported, dashboard)
         self.assertContains(self.officer_browser.get(dashboard), "application_signed_v2.pdf")
+        self.assertNotContains(self.officer_browser.get(dashboard), "application.pdf")
+        self.assertRedirects(
+            self._post(self.borrower_browser, sign, {"version_id": str(signed.pk), "password": self.password}), sign,
+        )
+        self.assertTrue(DocumentVersion.objects.filter(parent_version=signed, is_signed=True).exists())
+        self.assertNotContains(self.officer_browser.get(dashboard), "application_signed_v2_signed_v3.pdf")
+        self.assertEqual(grant.shared_items.get().source_version_uid, signed.pk)
 
         shared = self.officer_browser.get(shared_url)
         self.assertEqual(shared.content, signed_download.content)

@@ -97,13 +97,20 @@ def request_documents(request, assignment_id):
         raise Http404
 
     versions = selectors.list_requestable_versions_for_officer(request.user, assignment.borrower_id, assignment.loan_id)
+    # The selector orders each document's versions by ascending ordinal.
+    latest_by_document = {version.logical_document_id: version.version_id for version in versions}
+    latest_ids = set(latest_by_document.values())
+    has_history = len(versions) > len(latest_ids)
+    show_history = has_history and request.GET.get("history") == "1"
     choices = [
         (
             version.version_id,
             f"{version.category_label} · v{version.ordinal} · {version.byte_length:,} bytes"
-            f"{' · Signed' if version.is_signed else ''} · {version.version_id[:8]}",
+            f"{' · Signed' if version.is_signed else ''}"
+            f"{' · Latest' if version.version_id in latest_ids else ' · Previous'} · {version.version_id[:8]}",
         )
         for version in versions
+        if show_history or version.version_id in latest_ids
     ]
     form = ShareRequestForm(request.POST if request.method == "POST" else None, versions=choices)
     if form.is_valid():
@@ -120,6 +127,7 @@ def request_documents(request, assignment_id):
 
     return render(request, "sharing/request.html", {
         "assignment": assignment, "form": form, "has_documents": bool(choices),
+        "has_history": has_history, "show_history": show_history,
     })
 
 
