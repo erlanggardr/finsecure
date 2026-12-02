@@ -21,7 +21,7 @@ def make_certificate(handle, common_name):
     common_name = common_name.encode("utf-8")[:64].decode("utf-8", errors="ignore")
     name = x509.Name([
         x509.NameAttribute(NameOID.COMMON_NAME, common_name),
-        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "FinSecure Coursework"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "FinSecure"),
         x509.NameAttribute(NameOID.COUNTRY_NAME, "ID"),
         x509.NameAttribute(NameOID.LOCALITY_NAME, "Surabaya"),
         x509.NameAttribute(NameOID.STATE_OR_PROVINCE_NAME, "East Java"),
