@@ -106,7 +106,7 @@ class ManagedSigningTests(TestCase):
         historical_time = timezone.now() - timedelta(days=31)
         with (
             patch("signatures.certificates.datetime", wraps=datetime) as certificate_clock,
-            patch("pyhanko.sign.signers.pdf_signer.datetime", wraps=datetime) as signer_clock,
+            patch("signatures.pdf_signer.datetime", wraps=datetime) as signer_clock,
         ):
             certificate_clock.now.return_value = historical_time
             signer_clock.now.return_value = historical_time
