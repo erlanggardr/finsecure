@@ -16,9 +16,12 @@ from pyhanko.sign.diff_analysis import (
     StandardDiffPolicy,
     SuspiciousModification,
 )
-from pyhanko.sign.validation import validate_pdf_signature
-from pyhanko.sign.validation.status import SignatureCoverageLevel
-from pyhanko_certvalidator import ValidationContext
+from cryptography.hazmat.primitives import serialization
+from .pdf_signature_validation import (
+    SIGNATURE_FORMAT_ERRORS,
+    revision_modification_level,
+    verify_signature,
+)
 
 from key_management.errors import SignatureInvalidError
 from key_management.models import UserKeyPair
@@ -61,19 +64,29 @@ _SIGNING_REVISION_POLICY = StandardDiffPolicy(
     form_rule=_FirstSignatureFormRule(),
 )
 
-
 def _verify(reader, pdf_bytes):
     try:
         signatures = reader.embedded_signatures
-        certificates = [
-            (certificate.dump(), sha256(certificate.public_key.dump()).hexdigest())
-            for certificate in (signature.signer_cert for signature in signatures)
-        ]
-    except Exception:
+    except SIGNATURE_FORMAT_ERRORS:
         return {"status": ERROR, "signatures": []}
 
     results = []
-    for index, (signature, (certificate_der, key_fingerprint)) in enumerate(zip(signatures, certificates)):
+    for index, signature in enumerate(signatures):
+        try:
+            proof = verify_signature(pdf_bytes, signature)
+            later_fields = {later.field_name for later in signatures[index + 1:]}
+            level = revision_modification_level(
+                signature, proof, later_fields, policy=_SIGNING_REVISION_POLICY
+            )
+        except SIGNATURE_FORMAT_ERRORS:
+            return {"status": INVALID, "signatures": results}
+
+        certificate_der = proof.certificate_der
+        public_key_der = proof.certificate.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
         try:
             registered = SigningCertificate.objects.select_related("key_pair__user").get(
                 certificate_der=certificate_der,
@@ -86,45 +99,17 @@ def _verify(reader, pdf_bytes):
         key = registered.key_pair if registered else None
         identity_matches = key is None or (
             key.purpose == UserKeyPair.SIGNING
-            and key.public_fingerprint == key_fingerprint
+            and key.public_fingerprint == sha256(public_key_der).hexdigest()
         )
-        try:
-            roots = [x509.Certificate.load(bytes(registered.certificate_der))] if registered and identity_matches else []
-            validation = validate_pdf_signature(
-                signature,
-                signer_validation_context=ValidationContext(trust_roots=roots, allow_fetching=False),
-            )
-            # Bind the excluded byte range to the actual CMS contents and check its bounds.
-            start, gap_start, gap_end, tail_length = signature.byte_range
-            gap = pdf_bytes[gap_start:gap_end]
-            covered = (
-                start == 0
-                and 0 < gap_start < gap_end < gap_end + tail_length <= len(pdf_bytes)
-                and gap.startswith(b"<") and gap.endswith(b">")
-                and bytes.fromhex(gap[1:-1].decode("ascii")) == signature.pkcs7_content
-            )
-            entire_file = (
-                validation.coverage == SignatureCoverageLevel.ENTIRE_FILE
-                and gap_end + tail_length == len(pdf_bytes)
-                and signature.signed_revision == reader.total_revisions - 1
-            )
-            later_signature_fields = {later.field_name for later in signatures[index + 1:]}
-            approved_later_changes = (
-                bool(later_signature_fields)
-                and validation.coverage == SignatureCoverageLevel.ENTIRE_REVISION
-                and isinstance(validation.diff_result, DiffResult)
-                and validation.modification_level <= ModificationLevel.FORM_FILLING
-                and validation.diff_result.changed_form_fields <= later_signature_fields
-            )
-        except Exception:
-            return {"status": ERROR, "signatures": results}
 
         if not (
-            identity_matches and validation.intact and validation.valid and covered
-            and (entire_file or approved_later_changes) and validation.docmdp_ok is not False
+            identity_matches
+            and proof.intact
+            and proof.valid
+            and level != ModificationLevel.OTHER
         ):
             status = INVALID
-        elif key is not None and validation.trusted and validation.bottom_line:
+        elif key is not None and proof.signing_usage_valid and proof.certificate_time_valid:
             status = VALID_RECOGNIZED
         else:
             status = VALID_UNTRUSTED
@@ -136,10 +121,10 @@ def _verify(reader, pdf_bytes):
             "signing_key_id": str(key.pk) if status == VALID_RECOGNIZED else None,
             "signer_id": str(key.user_id) if status == VALID_RECOGNIZED else None,
             "signer": key.user.get_username() if status == VALID_RECOGNIZED else None,
-            "signed_at_claimed": validation.signer_reported_dt,
-            "coverage": validation.coverage.name if validation.coverage is not None else None,
-            "intact": validation.intact,
-            "valid": validation.valid,
+            "signed_at_claimed": proof.claimed_time,
+            "coverage": proof.coverage,
+            "intact": proof.intact,
+            "valid": proof.valid,
         })
 
     statuses = {result["status"] for result in results}
@@ -148,7 +133,6 @@ def _verify(reader, pdf_bytes):
         UNSIGNED,
     )
     return {"status": status, "signatures": results}
-
 
 def verify_managed_pdf(pdf_bytes):
     """Report cryptographic validity, coverage, and registry-backed signer identity."""
