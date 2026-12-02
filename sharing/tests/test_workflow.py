@@ -30,7 +30,7 @@ class DocumentWorkflowTests(TestCase):
         cls.borrower = User.objects.create_user("borrower", password=cls.password)
         cls.officer = User.objects.create_user("officer", password=cls.password)
         cls.outsider = User.objects.create_user("outsider", password=cls.password)
-        officers = Group.objects.create(name="lending_officer")
+        officers = Group.objects.get(name="lending_officer")
         cls.officer.groups.add(officers)
         cls.outsider.groups.add(officers)
 

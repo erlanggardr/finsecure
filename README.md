@@ -53,7 +53,7 @@ Vault files go to `vault_data/` and private shared ciphertext goes to `sharing_v
 ## Demo
 
 1. Create separate borrower and officer accounts. As the borrower, open **My application**, complete e-KYC, submit a loan, and copy the **Loan ID** shown on that page.
-2. In Django admin, open **Groups** and create `lending_officer` if it is missing. Open **Users**, add the officer to that group, and save. Under **Sharing**, add a **Loan officer assignment** using the borrower, officer, and submitted Loan ID.
+2. In Django admin, open **Users**, add the officer to the `lending_officer` group created by `uv run python manage.py migrate`, and save. Under **Sharing**, add a **Loan officer assignment** using the borrower, officer, and submitted Loan ID.
 3. As the borrower, open **Sign PDF**, select an uploaded PDF and enter the vault password. Confirm key creation on the first signing. Download the new signed version.
 4. As the officer, open **Document sharing**, create a sharing key, and request the signed version or an image from the assigned loan. Use **Cancel request** to withdraw a pending request.
 5. As the borrower, open the request and approve the specific versions and expiry, or reject it. Export the encrypted JSON key after approval and transfer it to the officer outside FinSecure.
