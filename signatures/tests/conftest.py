@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.x509.oid import NameOID
 from reportlab.pdfgen import canvas
 
@@ -36,6 +36,8 @@ class FakeHandle:
         if self.key.public_key().public_numbers() != cert.public_key().public_numbers():
             raise ValueError("certificate does not match key")
 
+    def sign_pkcs1v15_sha256(self, data):
+        return self.key.sign(data, padding.PKCS1v15(), hashes.SHA256())
 
 def build_cert(key, *, not_before, not_after, cn="Raditya Zhafran"):
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
