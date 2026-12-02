@@ -18,18 +18,20 @@ FinSecure is a Django prototype for an Indonesian online lender (pinjol). Borrow
 
 ## Local setup
 
-Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). Use Python 3.12 for this setup, especially if you plan to enable webcam liveness. uv can download Python 3.12 if it is missing. The default database is SQLite and starts as a local `db.sqlite3` file.
+Install Git, Bash, and [uv](https://docs.astral.sh/uv/getting-started/installation/). The startup script uses Python 3.12. uv can download it if needed. The default database is SQLite and starts as a local `db.sqlite3` file.
 
-### Install and prepare the database
+### Start FinSecure
 
 ```bash
 git clone https://github.com/erlanggardr/finsecure.git
 cd finsecure
-uv sync --locked --inexact --python 3.12
-uv run --no-sync python manage.py migrate
+bash start.sh
 ```
 
-Run the remaining commands from the `finsecure` directory. The base install accepts a selfie video file. For a webcam challenge, install the optional [liveness dependencies](#enable-webcam-liveness) before starting the server.
+The script installs dependencies, fetches the eKYC models, applies migrations, and starts Django with webcam liveness enabled. The first run downloads the CPU builds of PyTorch and torchvision.
+
+- Open [FinSecure](http://127.0.0.1:8000/) to sign up as a borrower or officer.
+- Open [Django admin](http://127.0.0.1:8000/admin/) to manage users and assignments after creating a superuser.
 
 ### Create the Django superuser
 
@@ -38,15 +40,6 @@ uv run --no-sync python manage.py createsuperuser
 ```
 
 Enter a username, an email address if desired, and a password. Django hides the password as you type. Run this once per local database. Use this account to manage users and assign loan officers in Django admin. Create separate borrower and officer accounts through the app for the demo.
-
-### Start FinSecure
-
-```bash
-uv run --no-sync python manage.py runserver
-```
-
-- Open [FinSecure](http://127.0.0.1:8000/) to sign up as a borrower or officer.
-- Open [Django admin](http://127.0.0.1:8000/admin/) and sign in with the superuser's username and password.
 
 Vault files go to `vault_data/` and private shared ciphertext goes to `sharing_vault_data/`.
 
@@ -64,25 +57,17 @@ The PDF’s signing time is a signer claim. FinSecure does not verify an indepen
 
 The Docker image starts one threaded Gunicorn worker because the unlocked vault keyring is process-local. DES and RC4 are retained for coursework comparison. The legacy ciphers and this process-local key setup are unsuitable for a production financial service.
 
-## Enable webcam liveness
+## Webcam liveness
 
 The server picks one instruction at random (smile, surprise, turn left or right, blink). The browser records about 7 seconds of video, the server decodes frames from that same video, and the video is stored only if the instruction is detected. Frames stay in memory and are never written to disk. A challenge works once and expires after two minutes, and a user gets 10 attempts per hour.
 
 The models come from [manhcuong02/eKYC](https://github.com/manhcuong02/eKYC) (MTCNN, emotion, face orientation and blink detection). That repo is a desktop app, so only its model classes are imported. The server-side checking logic is adapted from a Django port of it.
 
-After the [base install](#install-and-prepare-the-database), run these commands from the FinSecure directory.
-
-```bash
-git submodule update --init
-uv pip install --python .venv --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
-uv pip install --python .venv -r requirements-liveness.txt
-```
-
-Start or restart the server. Open **My application**, go to the selfie video step, and allow camera access when the browser prompts you.
+Start the server with `bash start.sh`. Open **My application**, go to the selfie video step, and allow camera access when the browser prompts you.
 
 - The submodule lives at `vendor/ekyc` and includes the weights FinSecure uses. The first check loads the models.
-- The check starts automatically when the submodule is initialized. `EKYC_PATH` can override the checkout path. Set `LIVENESS_ENGINE=off` to use normal video upload.
-- Use `uv run --no-sync` after installing the optional dependencies so uv leaves them installed. The standard Docker image uses the base dependencies and skips the submodule.
+- Use `EKYC_PATH` to point to an existing model checkout, or run `LIVENESS_ENGINE=off bash start.sh` for normal video upload.
+- The standard Docker image uses the base dependencies and skips the submodule.
 - Browsers allow camera access on `localhost` or HTTPS.
 
 ### Trying it on a phone

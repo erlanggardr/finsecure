@@ -72,7 +72,10 @@
               {% for item in grant.items %}
                 <li class="mb-1">
                   <a class="text-break" href="{% url 'sharing:download' grant.grant_id item.shared_item_id %}">Download {{ item.filename }}</a>
-                  {% if item.is_signed %}<span class="small text-body-secondary">· Signed PDF</span>{% endif %}
+                  {% if item.is_signed %}
+                    <span class="small text-body-secondary">· Signed PDF</span>
+                    <a class="small ms-2" href="{% url 'signatures:verify' %}">Verify downloaded PDF</a>
+                  {% endif %}
                 </li>
               {% endfor %}
             </ul>
