@@ -20,6 +20,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from . import rsa_signature
 from .errors import (
     ForbiddenError,
     IntegrityFailedError,
@@ -800,7 +801,7 @@ class PrivateKeyHandle:
         private_key = self._require_active(expected_purpose=KeyPurpose.SIGNING)
         if not isinstance(data, bytes):
             raise InvalidInputError("Data to sign must be bytes")
-        return private_key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+        return rsa_signature.sign_pkcs1v15_sha256(private_key, data)
 
     def sign_pss_sha256(self, data: bytes) -> bytes:
         private_key = self._require_active(expected_purpose=KeyPurpose.SIGNING)
@@ -847,7 +848,7 @@ class PrivateKeyHandle:
         return cert_fp
 
     def to_pkcs8_der(self) -> bytes:
-        """In-memory PKCS#8 DER export strictly for approved SIGNING adapters (e.g., pyhanko)."""
+        """Export the SIGNING key in memory for certificate issuance."""
         private_key = self._require_active(expected_purpose=KeyPurpose.SIGNING)
         return private_key.private_bytes(
             encoding=serialization.Encoding.DER,
@@ -861,7 +862,7 @@ class PrivateKeyHandle:
         format: serialization.PrivateFormat,
         encryption_algorithm: serialization.KeySerializationEncryption,
     ) -> bytes:
-        """Restricted adapter compatible with P4's pyhanko SimpleSigner construction."""
+        """Restricted compatibility adapter for in-memory PKCS#8 DER export."""
         if (
             encoding != serialization.Encoding.DER
             or format != serialization.PrivateFormat.PKCS8

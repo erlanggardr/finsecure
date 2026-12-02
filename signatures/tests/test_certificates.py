@@ -8,7 +8,7 @@ from cryptography.x509.oid import NameOID
 
 from key_management.errors import ExpiredError
 from signatures.certificates import (
-    make_certificate, make_in_memory_signer, build_signed_pdf_result,
+    make_certificate, build_signed_pdf_result,
 )
 
 
@@ -89,25 +89,6 @@ def test_empty_common_name_is_rejected(key_and_cert):
     handle, _ = key_and_cert
     with pytest.raises(ValueError):
         make_certificate(handle, "   ")
-
-
-def test_make_in_memory_signer(key_and_cert):
-    handle, cert = key_and_cert
-    signer = make_in_memory_signer(handle, cert)
-    assert signer.signing_cert.subject.human_friendly.endswith("Raditya Zhafran")
-
-
-def test_signer_rejects_certificate_of_other_key(key_and_cert, other_key_and_cert):
-    handle, _ = key_and_cert
-    _, other_cert = other_key_and_cert
-    with pytest.raises(ValueError):          # sesuaikan dengan error asli milik temanmu
-        make_in_memory_signer(handle, other_cert)
-
-
-def test_signer_rejects_expired_certificate(expired_key_and_cert):
-    handle, cert = expired_key_and_cert
-    with pytest.raises(ExpiredError):
-        make_in_memory_signer(handle, cert)
 
 
 def test_build_signed_pdf_result(key_and_cert):

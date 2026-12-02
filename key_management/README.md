@@ -148,9 +148,8 @@ ssk_recovered = unwrap_for_user(recipient.pk, WrapPurpose.SHARE_KEY_RECIPIENT, r
 plaintext = decrypt_aead(ssk_recovered, doc_blob, doc_aad)
 ```
 
-### P4 (Signing Key Unlock, Certificate Binding, & In-Memory Signer)
+### P4 (Signing Key Unlock and Certificate Binding)
 ```python
-from cryptography.hazmat.primitives import serialization
 from key_management.services import (
     KeyPurpose,
     UnlockContext,
@@ -165,13 +164,10 @@ with UnlockContext.from_password(user, password, scopes=[UnlockScope.KEY_SIGN]) 
     pub_ref = get_active_public_key(user.pk, KeyPurpose.SIGNING)
     with unlock_private_key(user.pk, pub_ref.key_id, KeyPurpose.SIGNING, sign_ctx) as signing_handle:
         verify_signing_key_certificate(signing_handle, certificate)
-        # Compatible with P4's pyhanko SimpleSigner adapter (in-memory DER PKCS#8):
-        pkcs8_der = signing_handle.private_bytes(
-            serialization.Encoding.DER,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
+        signature = signing_handle.sign_pkcs1v15_sha256(signed_attributes_der)
 ```
+
+The handle performs the PDF signature operation in memory. See the [Assignment 3 design](../signatures/README.md) for CMS construction and verification.
 
 ---
 

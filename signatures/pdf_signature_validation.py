@@ -9,13 +9,14 @@ from io import BytesIO
 
 from asn1crypto import cms, parser
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import rsa
 from pyhanko.pdf_utils import generic
 from pyhanko.pdf_utils.misc import PdfError, read_non_whitespace
 from pyhanko.pdf_utils.xref import read_object_header
 from pyhanko.sign.diff_analysis import DEFAULT_DIFF_POLICY, DiffResult, ModificationLevel
+
+from key_management.rsa_signature import verify_pkcs1v15_sha256
 
 
 _EOF = re.compile(rb"[\r\n]startxref[ \t\r\n]+([0-9]+)[ \t\r\n]+%%EOF[ \t\r\n]*\Z")
@@ -228,19 +229,13 @@ def verify_signature(pdf_bytes, signature):
     if not isinstance(public_key, rsa.RSAPublicKey):
         raise ValueError("Only RSA signatures are supported")
 
-    try:
-        public_key.verify(signature_bytes, attributes, padding.PKCS1v15(), hashes.SHA256())
-        valid = True
-    except InvalidSignature:
-        valid = False
-
     return SignatureProof(
         certificate_der=certificate_der,
         certificate=certificate,
         claimed_time=claimed_time,
         coverage=coverage,
         intact=compare_digest(document_digest, message_digest),
-        valid=valid,
+        valid=verify_pkcs1v15_sha256(public_key, attributes, signature_bytes),
     )
 
 

@@ -1,23 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-from types import SimpleNamespace
-from reportlab.pdfgen import canvas
-import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-
-from pyhanko.sign import signers
-from pyhanko.keys import load_cert_from_pemder  # noqa
-from pyhanko_certvalidator import ValidationContext
-from pyhanko.pdf_utils.reader import PdfFileReader
-from pyhanko.sign.validation import validate_pdf_signature
-from asn1crypto import x509 as asn1_x509, keys as asn1_keys
-from pyhanko_certvalidator.registry import SimpleCertificateStore
-
-from key_management.errors import ExpiredError
+from reportlab.pdfgen import canvas
 
 def make_pdf():
     b = BytesIO()
@@ -53,17 +40,6 @@ def make_certificate(handle, common_name):
         .sign(key, hashes.SHA256())
     )
     return cert
-
-def make_in_memory_signer(handle, certificate):
-    handle.verify_certificate_binding(certificate)
-    now = datetime.now(timezone.utc)
-    if not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc:
-        raise ExpiredError("Signing certificate is outside its validity period")
-    return signers.SimpleSigner(
-        signing_cert = asn1_x509.Certificate.load(certificate.public_bytes(serialization.Encoding.DER)),
-        signing_key = asn1_keys.PrivateKeyInfo.load(handle.to_pkcs8_der()),
-        cert_registry=SimpleCertificateStore(),
-    )
 
 def build_signed_pdf_result(signed, field_name, certificate):
     return {
