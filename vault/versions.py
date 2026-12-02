@@ -339,6 +339,7 @@ def save_signed_version(
     unlock_context: Any,
     *,
     idempotency_key: str | None = None,
+    rollback_objects: list[StoredObject] | None = None,
 ) -> VersionDTO:
     """Persist an exact signed PDF as a new encrypted immutable DocumentVersion.
 
@@ -498,6 +499,9 @@ def save_signed_version(
             raise ConflictError("Could not allocate version ordinal due to concurrent writes") from last_err
 
         assert new_version is not None
+        if rollback_objects is not None:
+            assert sealed_obj is not None
+            rollback_objects.append(sealed_obj)
         new_version = DocumentVersion.objects.select_related("signed_metadata").get(pk=new_version.pk)
         _emit_version_audit(
             actor=actor,

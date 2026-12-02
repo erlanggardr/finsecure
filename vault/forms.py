@@ -89,3 +89,35 @@ class LoanForm(forms.Form):
         label="Amount (IDR)", min_value=storage.LOAN_MIN, max_value=storage.LOAN_MAX, widget=forms.NumberInput(attrs={"step": 100000})
     )
     purpose = forms.ChoiceField(label="Purpose", choices=PURPOSES)
+    pdf_versions = forms.MultipleChoiceField(
+        label="PDF documents", required=False, widget=forms.CheckboxSelectMultiple,
+    )
+    signing_consent = forms.BooleanField(
+        label="I confirm the accuracy of my declaration and authorize signing of the selected PDFs with my private key.",
+        required=False,
+    )
+    create_missing_key = forms.BooleanField(
+        label="Create my signing key if I do not have one", required=False,
+    )
+    password = forms.CharField(label="Vault password", required=False, strip=False, widget=forms.PasswordInput)
+
+    def __init__(self, *args, pdfs, has_signing_key, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["pdf_versions"].choices = [
+            (
+                pdf.version_id,
+                f"{pdf.filename} · v{pdf.ordinal} · {'Signed' if pdf.is_signed else 'No vault signature recorded'}",
+            )
+            for pdf in pdfs
+        ]
+        if has_signing_key:
+            del self.fields["create_missing_key"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("pdf_versions"):
+            if not data.get("signing_consent"):
+                self.add_error("signing_consent", "Authorize signing for the selected PDFs.")
+            if not data.get("password"):
+                self.add_error("password", "Enter your vault password to confirm.")
+        return data

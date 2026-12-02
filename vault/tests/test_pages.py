@@ -5,15 +5,19 @@ import re
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from key_management.models import UserKeyPair
+from sharing.tests.crypto_fixtures import make_synthetic_pdf
+from signatures.verification import VALID_RECOGNIZED, verify_managed_pdf
 from vault import liveness as live
 from vault import storage, views
 from vault.keyring import keyring
-from vault.models import StoredObject
+from vault.models import DocumentVersion, StoredObject
 from vault.tests.support import login, new_client, no_manifest, signup
 
 PASSWORD = "Str0ng-pass-123"
@@ -340,6 +344,67 @@ class LoanTests(PageBase):
             self.assertNotIn(b"3500000", bytes(getattr(obj, f"{cipher}_inline")))
             resp = self.client.get(reverse("vault_download", args=[obj.id]), {"cipher": cipher})
             self.assertIn(b"3500000", resp.content)
+
+    def test_selected_pdfs_are_signed_and_verified_before_loan_is_saved(self):
+        self.finish_kyc()
+        for filename in ("declaration.pdf", "statement.pdf"):
+            self.put("office", filename, make_synthetic_pdf(filename))
+        url = reverse("vault_loan")
+        response = self.client.get(url)
+        self.assertContains(response, "Other supporting files")
+        self.assertContains(response, "ktp.png")
+        pdfs = {pdf.filename: pdf for pdf in response.context["pdfs"]}
+        selected = [pdfs[name].version_id for name in ("declaration.pdf", "statement.pdf")]
+        data = {
+            "amount": "2000000", "purpose": "daily", "pdf_versions": selected,
+            "password": PASSWORD, "create_missing_key": "on",
+        }
+        self.assertContains(self.client.post(url, data), "Authorize signing", status_code=400)
+        data["signing_consent"] = "on"
+        self.assertContains(
+            self.client.post(url, {**data, "create_missing_key": ""}),
+            "Confirm signing key creation", status_code=400,
+        )
+        self.assertContains(
+            self.client.post(url, {**data, "password": "wrong"}), "vault password is incorrect", status_code=400,
+        )
+        self.assertFalse(self.loans().exists())
+        self.assertFalse(UserKeyPair.objects.exists())
+
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(UserKeyPair.objects.filter(purpose=UserKeyPair.SIGNING).count(), 1)
+        signed = DocumentVersion.objects.filter(is_signed=True)
+        self.assertSetEqual({str(version.parent_version_id) for version in signed}, set(selected))
+        loan_id = self.loans().get().id
+        loan = self.client.get(reverse("vault_download", args=[loan_id])).json()
+        self.assertSetEqual(set(loan["signed_document_versions"]), {str(version.id) for version in signed})
+        for version in signed:
+            pdf = self.client.get(reverse("signatures:download", args=[version.id])).content
+            self.assertEqual(verify_managed_pdf(pdf)["status"], VALID_RECOGNIZED)
+
+        self.client.post(reverse("vault_delete", args=[loan_id]))
+        self.assertContains(self.client.get(url), "· Signed")
+        data["pdf_versions"] = loan["signed_document_versions"]
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(signed.count(), 2)
+
+    def test_failed_second_signature_rolls_back_first_signature_and_blob_files(self):
+        self.finish_kyc()
+        self.put("office", "declaration.pdf", make_synthetic_pdf())
+        url = reverse("vault_loan")
+        pdfs = {pdf.filename: pdf.version_id for pdf in self.client.get(url).context["pdfs"]}
+        before = {path for path in Path(self.media).rglob("*") if path.is_file()}
+        with mock.patch.object(storage, "INLINE_LIMIT", 1):
+            response = self.client.post(url, {
+                "amount": "2000000", "purpose": "daily",
+                "pdf_versions": [pdfs["declaration.pdf"], pdfs["slip.pdf"]],
+                "password": PASSWORD, "signing_consent": "on", "create_missing_key": "on",
+            })
+        self.assertContains(response, "This PDF cannot be signed", status_code=400)
+        self.assertFalse(self.loans().exists())
+        self.assertFalse(DocumentVersion.objects.filter(is_signed=True).exists())
+        self.assertFalse(UserKeyPair.objects.exists())
+        self.assertSetEqual({path for path in Path(self.media).rglob("*") if path.is_file()}, before)
 
     def test_only_one_request_at_a_time(self):
         self.finish_kyc()

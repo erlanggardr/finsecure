@@ -5,6 +5,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
+from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models.deletion import RestrictedError
@@ -273,16 +274,24 @@ def kyc_missing(user):
     return [c for c in KYC_CATEGORIES if c not in have]
 
 
-def store_loan(user, muk, amount: int, purpose: str) -> StoredObject:
+def check_loan_submission(user, amount):
+    # Serialize submissions for the same borrower within the caller's transaction.
+    get_user_model().objects.select_for_update().get(pk=user.pk)
     if not LOAN_MIN <= amount <= LOAN_MAX:
         raise LoanRejected(f"Amount must be between {LOAN_MIN:,} and {LOAN_MAX:,}.")
+    if kyc_missing(user):
+        raise LoanRejected("Complete all KYC steps before requesting a loan.")
+    if StoredObject.objects.filter(owner=user, category=LOAN).exists():
+        raise LoanRejected("You already have a loan request.")
+
+
+def store_loan(user, muk, amount: int, purpose: str, *, document_version_ids=()) -> StoredObject:
     with transaction.atomic():
-        if kyc_missing(user):
-            raise LoanRejected("Complete all KYC steps before requesting a loan.")
-        if StoredObject.objects.filter(owner=user, category=LOAN).exists():
-            raise LoanRejected("You already have a loan request.")
-        payload = sealing.dump_json({"amount": amount, "purpose": purpose})
-        return _seal_into(user, muk, LOAN, "loan.json", "application/json", payload)
+        check_loan_submission(user, amount)
+        payload = {"amount": amount, "purpose": purpose}
+        if document_version_ids:
+            payload["signed_document_versions"] = list(document_version_ids)
+        return _seal_into(user, muk, LOAN, "loan.json", "application/json", sealing.dump_json(payload))
 
 
 def load_loan(user, muk, cipher="aes"):

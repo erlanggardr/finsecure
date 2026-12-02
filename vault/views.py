@@ -8,17 +8,26 @@ from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.db.models.deletion import RestrictedError
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import content_disposition_header
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_http_methods, require_POST
+
+from key_management.errors import CryptoError, KeyNotFoundError, LockedError
+from key_management.models import UserKeyPair
+from key_management.services import UnlockContext, UnlockScope
 
 from . import bench, bench_vault, keys, sealing, service, storage
 from . import crypto_engine as ce
 from . import liveness as live
 from .forms import LoanForm, ProfileForm, UploadForm
+from .loans import submit_loan
+from .versions import list_owned_versions
 
 log = logging.getLogger(__name__)
 
@@ -338,20 +347,47 @@ def delete(request, muk, object_id):
     return redirect("vault_dashboard")
 
 
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@sensitive_post_parameters("password")
 @vault_unlocked
 def loan(request, muk):
     if storage.kyc_missing(request.user):
         messages.warning(request, "Finish all four KYC steps before requesting a loan.")
         return redirect("vault_dashboard")
-    if request.method == "POST":
-        form = LoanForm(request.POST)
-        if form.is_valid():
-            try:
-                storage.store_loan(request.user, muk, form.cleaned_data["amount"], form.cleaned_data["purpose"])
-            except storage.LoanRejected as exc:
-                messages.error(request, str(exc))
-                return redirect("vault_dashboard")
+
+    with UnlockContext.from_muk(request.user.pk, muk, scopes=[UnlockScope.KEY_WRAP]) as context:
+        versions = list_owned_versions(request.user, unlock_context=context)
+    latest = {version.logical_document_id: version for version in versions if version.category in storage.RULES}
+    pdfs = [version for version in latest.values() if version.content_type == "application/pdf"]
+    supporting_files = [version for version in latest.values() if version.content_type != "application/pdf"]
+    has_signing_key = UserKeyPair.objects.filter(
+        user=request.user, purpose=UserKeyPair.SIGNING, status=UserKeyPair.ACTIVE,
+    ).exists()
+    form = LoanForm(
+        request.POST if request.method == "POST" else None, pdfs=pdfs, has_signing_key=has_signing_key,
+    )
+    if form.is_valid():
+        try:
+            submit_loan(request.user, muk, form.cleaned_data)
+        except storage.LoanRejected as exc:
+            messages.error(request, str(exc))
+            return redirect("vault_dashboard")
+        except KeyNotFoundError:
+            form.add_error(None, "Confirm signing key creation before signing.")
+        except LockedError:
+            form.add_error("password", "The vault password is incorrect or the vault is locked.")
+        except CryptoError as exc:
+            form.add_error("pdf_versions", exc.message)
+        except (DatabaseError, OSError):
+            log.exception("Could not submit loan for user %s", request.user.pk)
+            form.add_error(None, "The application could not be saved. Try again.")
+        else:
             messages.success(request, "Loan request sent.")
             return redirect("vault_dashboard")
-        return render(request, "vault/loan.html", {"form": form, "step": LOAN_STEP}, status=400)
-    return render(request, "vault/loan.html", {"form": LoanForm(), "step": LOAN_STEP})
+
+    return render(
+        request, "vault/loan.html",
+        {"form": form, "step": LOAN_STEP, "pdfs": pdfs, "supporting_files": supporting_files},
+        status=400 if form.is_bound else 200,
+    )

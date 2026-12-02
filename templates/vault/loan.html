@@ -2,12 +2,43 @@
 {% load crispy_forms_tags %}
 {% block title %}Request a loan{% endblock title %}
 {% block content %}
-<h2 class="mt-4">Request a loan</h2>
+<h2 class="mt-4">Submit loan application</h2>
 {% include "vault/_step_note.html" %}
 <form method="post" class="card card-body mb-4">
   {% csrf_token %}
-  {{ form|crispy }}
-  <button class="btn btn-primary align-self-start">Send request</button>
+  {% for error in form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">{{ error }}</div>
+  {% endfor %}
+  {{ form.amount|as_crispy_field }}
+  {{ form.purpose|as_crispy_field }}
+  <section class="border-top pt-3 mt-2" aria-labelledby="loan-pdfs">
+    <h3 class="h5" id="loan-pdfs">Documents to digitally sign</h3>
+    {% if pdfs or form.pdf_versions.errors %}
+      <p class="form-text">Select the PDFs to include. FinSecure verifies any existing vault signature before reusing it.</p>
+      {{ form.pdf_versions|as_crispy_field }}
+    {% else %}
+      <p class="text-body-secondary">No eligible PDFs in your vault.</p>
+    {% endif %}
+  </section>
+  {% if supporting_files %}
+    <h3 class="h5 mt-3">Other supporting files</h3>
+    <ul>
+      {% for file in supporting_files %}
+        <li>{% if file.content_type %}{{ file.filename }} <span class="text-body-secondary">· Not PDF</span>{% else %}Unreadable file{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if pdfs %}
+    {{ form.signing_consent|as_crispy_field }}
+    {% if form.create_missing_key %}
+      {{ form.create_missing_key|as_crispy_field }}
+    {% endif %}
+    {{ form.password|as_crispy_field }}
+    <button class="btn btn-primary align-self-start">Sign &amp; submit application</button>
+    <p class="form-text mb-0">Leave PDFs unselected to submit without signing.</p>
+  {% else %}
+    <button class="btn btn-primary align-self-start">Submit application</button>
+  {% endif %}
 </form>
 <a href="{% url 'vault_dashboard' %}">Back</a>
 {% endblock content %}
