@@ -124,4 +124,4 @@ The suite runs without Torch. Two frame-decoding tests require OpenCV, and the t
 - https://claude.ai/share/a8ecbb9a-b0ef-46e1-b1b8-36ad6642676b
 - https://chatgpt.com/share/6b0f8f99-b3e4-83ec-824c-89958b5e24ba
 - https://github.com/manhcuong02/eKYC
-
+- https://claude.ai/share/b77cbd87-405c-4e53-8eb2-4179c954259e 
